@@ -89,9 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       model.errorMessage.map { "Back to Bug — \($0)" }
       ?? (savedIndicator
         ? "Back to Bug — Replay saved"
-        : "Back to Bug — \(model.state == .recording ? "Recording" : "Paused") — \(model.settings.shortcutLabel) to save")
-    item.button?.setAccessibilityLabel(
-      "Back to Bug, \(model.state == .recording ? "recording" : "paused")")
+        : "Back to Bug — \(model.state.label) — \(model.settings.shortcutLabel) to save")
+    item.button?.setAccessibilityLabel("Back to Bug, \(model.state.label)")
   }
 
   @objc private func togglePopover() {
