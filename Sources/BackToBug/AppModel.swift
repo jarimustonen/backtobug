@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
   @Published var loginEnabled = SMAppService.mainApp.status == .enabled
   let shortcut = Shortcut()
   var onSave: (() -> Void)?
+  var onEdit: ((URL) -> Void)?
+  var exporting = 0
   private var engine: CaptureEngine?
   private var generation = UUID()
   private var clipsOperation = UUID()
@@ -187,7 +189,7 @@ final class AppModel: ObservableObject {
       defer { isSaving = false }
       do {
         let snapshot = try await capture.snapshot()
-        try await Task.detached(priority: .userInitiated) {
+        let replay = try await Task.detached(priority: .userInitiated) {
           try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
           let formatter = DateFormatter()
           formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
@@ -195,10 +197,12 @@ final class AppModel: ObservableObject {
             "Back to Bug \(formatter.string(from: Date())) \(UUID().uuidString.prefix(6)).mp4"
           let url = folder.appendingPathComponent(name)
           try await ReplayExporter.save(snapshot, to: url)
+          return url
         }.value
         savedMessage = "Saved \(Int(snapshot.duration.rounded())) seconds"
-        await refreshClips()
         onSave?()
+        onEdit?(replay)
+        await refreshClips()
       } catch { errorMessage = error.localizedDescription }
     }
   }

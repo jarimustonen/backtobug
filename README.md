@@ -4,7 +4,7 @@
 
 Back to Bug keeps a rolling recording of your screen. Press **⌘⇧B** or click **Save replay** in the menu bar to save the last 60 seconds as an MP4. Attach it to your bug report without having to reproduce the bug again.
 
-[**Download for macOS**](https://github.com/skarpovdev/backtobug/releases/latest) · [Report a bug](https://github.com/skarpovdev/backtobug/issues) · [Contribute](#contributing)
+This fork adds a replay editor. [Build it from source](#build-from-source) to use the editor. The [upstream releases](https://github.com/skarpovdev/backtobug/releases/latest) contain the original recorder.
 
 Free and open source under the [MIT license](LICENSE). Requires **macOS 14 or newer**. One universal download for Apple Silicon and Intel Macs.
 
@@ -17,20 +17,29 @@ Free and open source under the [MIT license](LICENSE). Requires **macOS 14 or ne
 
 ## Install
 
-1. Download the `.dmg` from the [latest release](https://github.com/skarpovdev/backtobug/releases/latest).
+1. [Build the app](#build-from-source) and locate the `.dmg` in `dist/`. Quit any other running copy so the global shortcut is available.
 2. Open it and drag **Back to Bug** into **Applications**.
 3. Launch the app. It lives in the macOS menu bar.
 4. Click **Enable screen recording** and allow Back to Bug in **System Settings → Privacy & Security → Screen Recording** (called **Screen & System Audio Recording** on newer macOS versions). Restart the app if macOS asks.
 
-**Releases from v0.1.2 onward are signed with Developer ID and notarized by Apple.** macOS may still ask you to confirm the first launch and grant Screen Recording permission. SHA-256 checksum files are included with each release.
-
-Older releases and local builds without a Developer ID are ad-hoc signed. If macOS blocks one of these builds, use **System Settings → Privacy & Security → Open Anyway** after attempting to open it. Only do this for a build you trust.
+Local builds without a Developer ID are ad-hoc signed. macOS may ask you to confirm the first launch and grant Screen Recording permission.
 
 ## Use it while testing
 
 Let the buffer fill while you use the app you are testing. When something goes wrong, press **⌘⇧B** from any app, or open Back to Bug from the menu bar and click **Save replay**. Recording continues while the replay is saved.
 
 Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to play it, use its folder button to reveal it in Finder, or choose **Open folder** to see all saved videos.
+
+### Trim and crop
+
+The editor opens after each save, paused near the end. You can reopen it with the crop button beside a recent replay.
+
+1. Drag the yellow handles to trim. For precise cuts, scrub the filmstrip, step with **←** and **→**, and press **I** on the first frame and **O** on the last frame to keep.
+2. Drag a rectangle on the video. Move it by dragging inside, resize it by dragging an edge or corner, or draw again from outside.
+3. Use **Space** to play or pause. The ¼× and ½× speeds only affect the preview.
+4. Choose **Export copy** (**⌘S**) to reveal a new MP4 in Finder. The full original stays in the same folder even if you close the editor without exporting. Share the edited file if the original contains private information.
+
+### Recorder settings
 
 Open **Settings** at the bottom of the panel to change:
 
@@ -77,8 +86,7 @@ The app can only save the history currently in its buffer. Wait for it to fill, 
 You need macOS and the full **Xcode 16.4 or newer** installation, with its command-line tools selected. CI uses Xcode 16.4. The project uses Swift Package Manager and has no external package dependencies.
 
 ```sh
-git clone https://github.com/skarpovdev/backtobug.git
-cd backtobug
+# Run from the root of this fork.
 swift test
 bash scripts/build.sh
 open "dist/Back to Bug.app"

@@ -93,6 +93,74 @@ final class ReplayCoreTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(frames, 74)
   }
 
+  func testEditCropsTopRightAndTrimsInsideKeyframeGroup() async throws {
+    let buffer = ReplayBuffer(duration: 1.5)
+    let encoder = try VideoEncoder(width: 320, height: 180, fps: 60, bitrate: 500_000) { result in
+      if case .success(let sample) = result { buffer.append(sample) }
+    }
+    let image = try pixelBuffer()
+    for index in 0..<120 {
+      CVPixelBufferLockBaseAddress(image, [])
+      let address = try XCTUnwrap(CVPixelBufferGetBaseAddress(image))
+      memset(address, 0, CVPixelBufferGetDataSize(image))
+      // Only the top right is bright, and only during the selected interval.
+      if (60..<90).contains(index) {
+        for row in 0..<90 {
+          memset(address + row * CVPixelBufferGetBytesPerRow(image) + 160 * 4, 255, 160 * 4)
+        }
+      }
+      CVPixelBufferUnlockBaseAddress(image, [])
+      try encoder.encode(image, at: CMTime(value: Int64(index), timescale: 60))
+      try encoder.flush()
+    }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("replay.mp4")
+    try await ReplayExporter.save(buffer.snapshot(), to: url)
+    let original = try Data(contentsOf: url)
+    var edit = try await ReplayEdit(url: url)
+    edit.trimStart(to: 10)
+    XCTAssertEqual(edit.end - edit.start, 1.0 / 60, accuracy: 0.0001)
+    edit.trimStart(to: 0.5)
+    edit.trimEnd(to: 0)
+    XCTAssertEqual(edit.end - edit.start, 1.0 / 60, accuracy: 0.0001)
+    edit.trimEnd(to: 1)
+    edit.crop = CGRect(x: 164.5, y: 3.5, width: 170, height: 81.5)
+    XCTAssertEqual(edit.pixels, CGRect(x: 165, y: 4, width: 154, height: 80))
+    let result = try await edit.export()
+    XCTAssertEqual(try Data(contentsOf: url), original)
+    let asset = AVURLAsset(url: result)
+    let duration = try await asset.load(.duration)
+    XCTAssertEqual(duration.seconds, 0.5, accuracy: 0.001)
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    let track = try XCTUnwrap(tracks.first)
+    let size = try await track.load(.naturalSize)
+    XCTAssertEqual(size, edit.pixels.size)
+    let rate = try await track.load(.nominalFrameRate)
+    XCTAssertEqual(rate, 60, accuracy: 0.1)
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(
+      track: track,
+      outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+      ])
+    reader.add(output)
+    XCTAssertTrue(reader.startReading())
+    var frames = 0
+    while let sample = output.copyNextSampleBuffer() {
+      let pixel = try XCTUnwrap(sample.imageBuffer)
+      CVPixelBufferLockBaseAddress(pixel, .readOnly)
+      defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+      let address = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixel))
+      XCTAssertGreaterThan(
+        address.load(fromByteOffset: 40 * CVPixelBufferGetBytesPerRow(pixel) + 300, as: UInt8.self),
+        220)
+      frames += 1
+    }
+    XCTAssertEqual(frames, 30)
+  }
+
   func testFailedExportDoesNotReplaceAnExistingFile() async throws {
     let buffer = ReplayBuffer(duration: 2)
     buffer.append(try sample(index: 0, keyframe: true))

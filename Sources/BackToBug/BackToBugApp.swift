@@ -13,7 +13,8 @@ enum BackToBugApp {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  private var editors: [URL: ReplayWindow] = [:]
   private let model = AppModel()
   private var item: NSStatusItem!
   private let popover = NSPopover()
@@ -46,9 +47,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self.saveIndicatorReset = reset
       DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: reset)
     }
+    model.onEdit = { [weak self] url in
+      self?.openEditor(url)
+    }
     model.prepare()
     updateStatus()
     if model.state == .permission { showPopover() }
+  }
+
+  private func openEditor(_ url: URL) {
+    popover.performClose(nil)
+    let window = editors[url] ?? ReplayWindow(url: url, model: model)
+    editors[url] = window
+    window.delegate = self
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    (sender as? ReplayWindow)?.session.exporting != true
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    guard let window = notification.object as? ReplayWindow else { return }
+    window.session.player.pause()
+    editors.removeValue(forKey: window.session.url)
   }
 
   private func updateStatus() {
@@ -112,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if model.isSaving {
+    if model.isSaving || model.exporting > 0 {
       let alert = NSAlert()
       alert.messageText = "A replay is still being saved."
       alert.informativeText = "Wait for the save to finish before quitting."

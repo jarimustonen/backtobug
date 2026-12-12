@@ -140,6 +140,12 @@ struct PanelView: View {
                     }.contentShape(Rectangle())
                   }.buttonStyle(.plain).help("Play replay")
                   Button {
+                    model.onEdit?(clip.url)
+                  } label: {
+                    Image(systemName: "crop").frame(width: 28, height: 30)
+                  }.buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .accessibilityLabel("Trim and crop replay").help("Trim and crop replay")
+                  Button {
                     NSWorkspace.shared.activateFileViewerSelecting([clip.url])
                   } label: {
                     Image(systemName: "folder").frame(width: 28, height: 30)
