@@ -64,6 +64,7 @@ Click **Save changes** to apply your settings. Pause recording from the panel wh
 - **Video only.** Replays are H.264 MP4 files without microphone or system audio.
 - **A bounded buffer.** Encoded video is capped at 512 MiB. Long durations and high quality can reduce how much history fits. The panel shows the actual available duration; a new recording also needs time to fill.
 - **A fresh buffer after interruptions.** Sleep, screen lock, display changes, and capture-setting changes can clear or restart the buffer.
+- **Stalled capture.** If macOS sends no screen callbacks for 3 seconds, the recorder clears the stale buffer and restarts capture. A second stall within 30 seconds pauses recording with an error. An unchanged desktop still counts as live when macOS sends idle callbacks.
 
 The app is currently **macOS only**.
 

@@ -5,6 +5,19 @@ import XCTest
 @testable import ReplayCore
 
 final class ReplayCoreTests: XCTestCase {
+  func testCaptureRequiresCallbacksEvenWhileTheEncoderKeepsTicking() {
+    var health = CaptureHealth(now: 0)
+    for second in 1...60 {
+      XCTAssertFalse(health.isStalled(now: Double(second)))
+      health.receivedFrame(now: Double(second))
+    }
+    for tick in 1..<90 {
+      XCTAssertFalse(health.isStalled(now: 60 + Double(tick) / 30))
+    }
+    XCTAssertTrue(health.isStalled(now: 63))
+    XCTAssertTrue(health.isStalled(now: 337))
+  }
+
   func testRollingWindowKeepsItsDecodingKeyframe() throws {
     let buffer = ReplayBuffer(duration: 2.5)
     for index in 0..<120 { buffer.append(try sample(index: index, keyframe: index % 30 == 0)) }

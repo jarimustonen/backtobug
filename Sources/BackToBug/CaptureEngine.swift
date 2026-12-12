@@ -1,6 +1,12 @@
 import ReplayCore
 import ScreenCaptureKit
 
+struct CaptureStalled: LocalizedError {
+  var errorDescription: String? {
+    "Screen updates stopped. Resume recording to start a fresh replay buffer."
+  }
+}
+
 // Encoder state belongs to the capture queue; stream lifecycle belongs to the main actor.
 final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
   let buffer: ReplayBuffer
@@ -11,6 +17,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
   private var encoder: VideoEncoder?
   private var timer: DispatchSourceTimer?
   private var image: CVPixelBuffer?
+  private var health: CaptureHealth?
   private var failed = false
 
   init(duration: Int, onFailure: @escaping @Sendable (Error) -> Void) {
@@ -50,7 +57,8 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     configuration.height = height
     configuration.minimumFrameInterval = CMTime(value: 1, timescale: Int32(settings.fps))
     configuration.pixelFormat = kCVPixelFormatType_32BGRA
-    configuration.queueDepth = 3
+    // The encoder and the cached image can hold surfaces while a replay is flushed.
+    configuration.queueDepth = 8
     configuration.showsCursor = settings.showsCursor
     if #available(macOS 15, *) { configuration.showMouseClicks = settings.showsClicks }
     configuration.capturesAudio = false
@@ -69,6 +77,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
           continuation.resume()
           return
         }
+        health = CaptureHealth(now: ProcessInfo.processInfo.systemUptime)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(
           deadline: .now(), repeating: .nanoseconds(1_000_000_000 / settings.fps),
@@ -81,8 +90,19 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
   }
 
+  private func streamIsLive() -> Bool {
+    guard !failed else { return false }
+    if health?.isStalled(now: ProcessInfo.processInfo.systemUptime) == true {
+      failed = true
+      image = nil
+      buffer.reset()
+      onFailure(CaptureStalled())
+    }
+    return !failed
+  }
+
   private func encodeLatestFrame() {
-    guard !failed, let image else { return }
+    guard streamIsLive(), let image else { return }
     do { try encoder?.encode(image, at: CMClockGetTime(CMClockGetHostTimeClock())) } catch {
       failed = true
       onFailure(error)
@@ -92,12 +112,14 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
   func stream(
     _ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType
   ) {
-    guard type == .screen,
+    guard !failed, type == .screen,
       let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
         as? [[SCStreamFrameInfo: Any]],
       let rawStatus = attachments.first?[.status] as? Int,
       let status = SCFrameStatus(rawValue: rawStatus)
     else { return }
+    // Idle callbacks confirm that the stream is live even on a static desktop.
+    health?.receivedFrame(now: ProcessInfo.processInfo.systemUptime)
     if status == .complete, let surface = CMSampleBufferGetImageBuffer(sample) {
       image = surface
     } else if status == .blank || status == .suspended || status == .stopped, image != nil {
@@ -113,6 +135,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     try await withCheckedThrowingContinuation { continuation in
       queue.async { [self] in
         do {
+          guard streamIsLive() else { throw CaptureStalled() }
           try encoder?.flush()
           continuation.resume(returning: try buffer.snapshot())
         } catch { continuation.resume(throwing: error) }

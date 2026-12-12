@@ -41,6 +41,7 @@ final class AppModel: ObservableObject {
   private var clipsOperation = UUID()
   private var timer: Timer?
   private var resumeAfterSleep = false
+  private var nextRecovery: TimeInterval = 0
   private var observers: [NSObjectProtocol] = []
 
   var isBusy: Bool { state == .starting }
@@ -136,6 +137,12 @@ final class AppModel: ObservableObject {
       let capture = CaptureEngine(duration: settings.duration) { [weak self] error in
         Task { @MainActor in
           guard let self, self.generation == operation else { return }
+          let now = ProcessInfo.processInfo.systemUptime
+          if error is CaptureStalled, now >= self.nextRecovery {
+            self.nextRecovery = now + 30
+            await self.stop(restart: true)
+            return
+          }
           self.errorMessage = error.localizedDescription
           await self.stop()
         }
@@ -163,13 +170,18 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func stop() async {
-    generation = UUID()
+  func stop(restart: Bool = false) async {
+    let operation = UUID()
+    generation = operation
     let capture = engine
     engine = nil
-    state = .paused
+    state = restart ? .starting : .paused
     bufferedSeconds = 0
     await capture?.stop()
+    if restart && generation == operation {
+      state = .paused
+      await start()
+    }
   }
 
   func toggleRecording() {
