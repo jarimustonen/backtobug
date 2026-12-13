@@ -30,6 +30,14 @@ final class ReplayWindow: NSWindow {
     guard session.edit != nil, !session.exporting else {
       return super.performKeyEquivalent(with: event)
     }
+    if event.charactersIgnoringModifiers?.lowercased() == "c",
+      modifiers == .command || modifiers == [.command, .shift]
+    {
+      if !event.isARepeat {
+        if modifiers.contains(.shift) { session.copyPath() } else { session.copyFrame() }
+      }
+      return true
+    }
     if event.charactersIgnoringModifiers?.lowercased() == "z",
       modifiers == .command || modifiers == [.command, .shift]
     {
@@ -47,6 +55,7 @@ final class ReplayWindow: NSWindow {
       switch event.charactersIgnoringModifiers {
       case "i": session.trim(start: true, to: session.position)
       case "o": session.trim(start: false, to: session.position + (session.edit?.frame ?? 0))
+      case "l": if !event.isARepeat { session.looping.toggle() }
       default: return super.performKeyEquivalent(with: event)
       }
     }
@@ -59,6 +68,20 @@ final class EditorSession {
   let url: URL
   let player = AVPlayer()
   private let model: AppModel
+  private let pasteboard: NSPasteboard
+  private var lastExport: (edit: ReplayEdit, url: URL)?
+  private var loopOverride: Bool?
+  private var clearNotice: Task<Void, Never>?
+  var notice: String?
+  var copyingFrame = false
+  var canCopyFrame: Bool { !playing && !exporting && !copyingFrame && edit != nil }
+  var looping: Bool {
+    get {
+      guard let edit else { return false }
+      return loopOverride ?? (edit.start > 0 || edit.end < edit.duration)
+    }
+    set { loopOverride = newValue }
+  }
   @ObservationIgnored private var timeObserver: Any?
   var edit: ReplayEdit?
   var focus: CGRect?
@@ -72,9 +95,10 @@ final class EditorSession {
   var error: String?
   var thumbnails: [CGImage] = []
 
-  init(url: URL, model: AppModel) {
+  init(url: URL, model: AppModel, pasteboard: NSPasteboard = .general) {
     self.url = url
     self.model = model
+    self.pasteboard = pasteboard
     history.levelsOfUndo = 100
     history.groupsByEvent = false
     timeObserver = player.addPeriodicTimeObserver(
@@ -190,8 +214,7 @@ final class EditorSession {
   func togglePlayback() {
     guard let edit else { return }
     if playing {
-      player.pause()
-      playing = false
+      pause()
     } else {
       if position < edit.start || position >= edit.end - edit.frame {
         seek(edit.start)
@@ -203,20 +226,89 @@ final class EditorSession {
     }
   }
 
-  func export() {
-    guard let edit, !exporting else { return }
-    player.pause()
+  private func pause() {
+    if playing {
+      player.pause()
+      let seconds = player.currentTime().seconds
+      if seconds.isFinite { position = seconds }
+    }
+    player.currentItem?.forwardPlaybackEndTime = .invalid
     playing = false
+  }
+
+  func playbackEnded() {
+    guard let edit, player.currentItem?.forwardPlaybackEndTime.isValid == true else { return }
+    if looping {
+      seek(edit.start)
+      togglePlayback()
+    } else {
+      seek(edit.end - edit.frame)
+    }
+  }
+
+  private func showNotice(_ text: String) {
+    clearNotice?.cancel()
+    notice = text
+    clearNotice = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(2))
+      if !Task.isCancelled { self?.notice = nil }
+    }
+  }
+
+  private func copy(_ data: Data, type: NSPasteboard.PasteboardType, message: String) {
+    pasteboard.clearContents()
+    if pasteboard.setData(data, forType: type) {
+      showNotice(message)
+    } else {
+      error = "Couldn’t write to the clipboard."
+    }
+  }
+
+  @discardableResult
+  func copyFrame() -> Task<Void, Never>? {
+    guard canCopyFrame, player.rate == 0, let edit else { return nil }
+    let time = position
+    copyingFrame = true
+    return Task {
+      defer { copyingFrame = false }
+      do {
+        let png = try await edit.framePNG(at: time)
+        copy(png, type: .png, message: "Frame copied")
+      } catch { self.error = error.localizedDescription }
+    }
+  }
+
+  func export() { saveCopy(copyPath: false) }
+
+  @discardableResult
+  func copyPath() -> Task<Void, Never>? { saveCopy(copyPath: true) }
+
+  @discardableResult
+  private func saveCopy(copyPath: Bool) -> Task<Void, Never>? {
+    guard let edit, !exporting, !copyingFrame else { return nil }
+    if copyPath, let lastExport, lastExport.edit.start == edit.start,
+      lastExport.edit.end == edit.end, lastExport.edit.pixels == edit.pixels,
+      FileManager.default.isReadableFile(atPath: lastExport.url.path)
+    {
+      copy(Data(lastExport.url.path.utf8), type: .string, message: "Path copied")
+      return nil
+    }
+    pause()
     exporting = true
     model.exporting += 1
-    Task {
+    return Task {
       defer {
         exporting = false
         model.exporting -= 1
       }
       do {
-        let copy = try await edit.export()
-        NSWorkspace.shared.activateFileViewerSelecting([copy])
+        let output = try await edit.export()
+        lastExport = (edit, output)
+        if copyPath {
+          copy(Data(output.path.utf8), type: .string, message: "Path copied")
+        } else {
+          NSWorkspace.shared.activateFileViewerSelecting([output])
+        }
         await model.refreshClips()
       } catch {
         self.error = error.localizedDescription

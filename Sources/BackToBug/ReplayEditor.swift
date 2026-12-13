@@ -38,6 +38,14 @@ struct ReplayEditor: View {
               .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: session.focus)
           }
           .padding(12).clipped().contentShape(Rectangle()).background(Color.black)
+          .overlay(alignment: .bottom) {
+            if let notice = session.notice {
+              Text(notice).fontWeight(.medium)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 14).allowsHitTesting(false)
+            }
+          }
           VStack(spacing: 12) {
             controls(clip)
             TrimStrip(session: session, clip: clip)
@@ -53,8 +61,17 @@ struct ReplayEditor: View {
                 Text("Exporting…")
               } else {
                 Text(String(format: "%.2f s", clip.end - clip.start)).monospacedDigit()
+                Menu("Copy") {
+                  Button("Copy frame") { session.copyFrame() }
+                    .keyboardShortcut("c", modifiers: .command)
+                    .disabled(!session.canCopyFrame)
+                  Button("Copy edited clip path") { session.copyPath() }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                }.fixedSize().disabled(session.copyingFrame)
+                  .help("Copy a paused frame (⌘C) or export and copy the edited clip path (⇧⌘C)")
                 Button("Export copy", action: session.export)
                   .buttonStyle(.borderedProminent).controlSize(.large)
+                  .disabled(session.copyingFrame)
                   .keyboardShortcut("s", modifiers: .command)
                   .help("Save an edited MP4 beside the original and show it in Finder (⌘S)")
               }
@@ -73,14 +90,12 @@ struct ReplayEditor: View {
     .onReceive(session.player.publisher(for: \.rate)) { session.playing = $0 != 0 }
     .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification))
     { event in
-      if let item = event.object as? AVPlayerItem, item === session.player.currentItem,
-        let clip = session.edit
-      {
-        session.seek(clip.end - clip.frame)
+      if let item = event.object as? AVPlayerItem, item === session.player.currentItem {
+        session.playbackEnded()
       }
     }
     .alert(
-      "Couldn’t export clip",
+      "Couldn’t complete the edit",
       isPresented: Binding(
         get: { session.error != nil && session.edit != nil },
         set: { if !$0 { session.error = nil } }
@@ -111,6 +126,9 @@ struct ReplayEditor: View {
         }
         .help("Next frame (→)")
       }.buttonStyle(.plain)
+      Toggle(isOn: $session.looping) {
+        Label("Loop", systemImage: "repeat").labelStyle(.iconOnly)
+      }.toggleStyle(.button).help("Loop selection (L)")
       Text(timestamp(session.position)).monospacedDigit()
       Picker("Preview speed", selection: $session.speed) {
         Text("¼×").tag(Float(0.25))
