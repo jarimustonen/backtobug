@@ -18,7 +18,18 @@ final class ReplayWindow: NSWindow {
     contentView = NSHostingView(rootView: ReplayEditor(session: session))
     contentMinSize = CGSize(width: 720, height: 460)
     center()
-    if let screen = screen { setFrame(frame.intersection(screen.visibleFrame), display: false) }
+    if let visible = screen?.visibleFrame {
+      setFrame(Self.initialFrame(in: visible, defaultSize: frame.size), display: false)
+    }
+  }
+
+  static func initialFrame(in visible: NSRect, defaultSize: NSSize) -> NSRect {
+    func margin(_ available: CGFloat, _ preferred: CGFloat) -> CGFloat {
+      floor(max(0, min(available * 0.05, (available - preferred) / 2)))
+    }
+    return visible.insetBy(
+      dx: margin(visible.width, defaultSize.width),
+      dy: margin(visible.height, defaultSize.height))
   }
 
   override func sendEvent(_ event: NSEvent) {
