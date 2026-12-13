@@ -199,7 +199,7 @@ struct PanelView: View {
       .progressViewStyle(.linear)
       .accessibilityLabel("Replay buffer")
       .accessibilityValue("\(Int(model.bufferedSeconds)) of \(model.settings.duration) seconds")
-      Button(action: model.saveReplay) {
+      Button(action: { model.saveReplay() }) {
         HStack(spacing: 8) {
           if model.isSaving {
             ProgressView().controlSize(.small)
