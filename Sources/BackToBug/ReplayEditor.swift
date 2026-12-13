@@ -186,6 +186,7 @@ private struct TrimStrip: View {
   }
   @State private var target: DragTarget?
   @State private var initial: ReplayEdit?
+  private let handleWidth: CGFloat = 14
 
   var body: some View {
     GeometryReader { geometry in
@@ -203,18 +204,21 @@ private struct TrimStrip: View {
               }
             }.clipped()
           }
-        }.clipShape(RoundedRectangle(cornerRadius: 5))
+        }
         Color.black.opacity(0.62).frame(width: start)
         Color.black.opacity(0.62).frame(width: width - end).offset(x: end)
-        Rectangle().strokeBorder(.yellow, lineWidth: 2)
-          .frame(width: end - start).offset(x: start)
+      }
+      .frame(width: width, height: height)
+      .clipShape(RoundedRectangle(cornerRadius: 3))
+      .overlay(alignment: .leading) {
+        selection(width: end - start, height: height)
+          .offset(x: start - handleWidth)
+      }
+      .overlay(alignment: .leading) {
         Rectangle().fill(.white).frame(width: 2, height: height + 8)
           .shadow(radius: 2).offset(x: width * session.position / clip.duration - 1)
-        handle.offset(x: start - 14)
-        handle.offset(x: end)
       }
-      .frame(height: height)
-      .contentShape(Rectangle().inset(by: -14))
+      .contentShape(Rectangle().inset(by: -handleWidth))
       .gesture(
         DragGesture(minimumDistance: 0).onChanged { drag in
           guard width > 0 else { return }
@@ -223,9 +227,9 @@ private struct TrimStrip: View {
             initial = clip
             if session.shiftAtMouseDown {
               target = .range
-            } else if x <= start + 3 && x >= start - 16 {
+            } else if x <= start + 3 && x >= start - handleWidth - 2 {
               target = .start(x - start)
-            } else if x >= end - 3 && x <= end + 16 {
+            } else if x >= end - 3 && x <= end + handleWidth + 2 {
               target = .end(x - end)
             } else {
               target = .playhead
@@ -261,8 +265,21 @@ private struct TrimStrip: View {
     .help("Shift-drag to select a range. Drag to scrub, or adjust the yellow handles to trim.")
   }
 
-  private var handle: some View {
-    RoundedRectangle(cornerRadius: 4).fill(.yellow).frame(width: 14)
-      .overlay { Capsule().fill(.black.opacity(0.7)).frame(width: 3, height: 18) }
+  private func selection(width: CGFloat, height: CGFloat) -> some View {
+    let bounds = CGRect(x: 0, y: 0, width: width + 2 * handleWidth, height: height)
+    return Path { path in
+      path.addRoundedRect(in: bounds, cornerSize: CGSize(width: 5, height: 5), style: .continuous)
+      path.addRoundedRect(
+        in: bounds.insetBy(dx: handleWidth, dy: 2), cornerSize: CGSize(width: 2, height: 2))
+    }
+    .fill(.yellow, style: FillStyle(eoFill: true))
+    .frame(width: bounds.width, height: height)
+    .overlay(alignment: .leading) { grip }
+    .overlay(alignment: .trailing) { grip }
+  }
+
+  private var grip: some View {
+    Capsule().fill(.black.opacity(0.7)).frame(width: 2.5, height: 16)
+      .frame(width: handleWidth)
   }
 }
