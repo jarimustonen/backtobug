@@ -99,6 +99,16 @@ open "dist/Back to Bug.app"
 
 The build produces a universal app bundle, an installable DMG, and a `.sha256` file in `dist/`. Grant Screen Recording permission to the built app to test live capture.
 
+For repeated local builds, configure an Apple Development identity and a stable bundle identifier once per checkout. Use the same identifier as your existing local build to retain its settings.
+
+```sh
+git config --local backtobug.signingIdentity 'Apple Development: Your Name (TEAMID)'
+git config --local backtobug.bundleID 'local.example.backtobug.editor'
+bash scripts/build.sh --local
+```
+
+This signs `.build/local/Back to Bug.app` for local use and skips DMG packaging. macOS may ask for Screen Recording permission again when switching signing identities.
+
 To create a signed and notarized distribution, provide your Developer ID signing identity and an existing `notarytool` Keychain profile:
 
 ```sh
