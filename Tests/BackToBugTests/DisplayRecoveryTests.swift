@@ -9,7 +9,7 @@ final class DisplayRecoveryTests: XCTestCase {
     let started = expectation(description: "Initial display discovery started")
     let retried = expectation(description: "New display discovery started")
     var pending: CheckedContinuation<SCShareableContent, Error>?
-    let model = AppModel {
+    let model = AppModel(hasAccess: { true }) {
       if pending != nil {
         retried.fulfill()
         throw SCStreamError(.noCaptureSource)
@@ -33,7 +33,7 @@ final class DisplayRecoveryTests: XCTestCase {
   func testLostSourceAndDisplayChangesCoalesceIntoOneRetry() async {
     let retried = expectation(description: "Display discovery retried")
     var attempts = 0
-    let model = AppModel {
+    let model = AppModel(hasAccess: { true }) {
       attempts += 1
       if attempts == 2 { retried.fulfill() }
       throw NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.noCaptureSource.rawValue)
@@ -51,7 +51,7 @@ final class DisplayRecoveryTests: XCTestCase {
   @MainActor
   func testManualPauseCancelsRetryAndIgnoresLaterDisplayChanges() async throws {
     var attempts = 0
-    let model = AppModel {
+    let model = AppModel(hasAccess: { true }) {
       attempts += 1
       throw SCStreamError(.noDisplayList)
     }

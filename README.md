@@ -67,6 +67,7 @@ Click **Save changes** to apply your settings. Pause recording from the panel wh
 - **A bounded buffer.** Encoded video is capped at 512 MiB. Long durations and high quality can reduce how much history fits. The panel shows the actual available duration; a new recording also needs time to fill.
 - **A fresh buffer after interruptions.** Sleep, screen lock, display changes, and capture-setting changes can clear or restart the buffer.
 - **Changing monitors.** When a display connects or disconnects, active capture waits for macOS to finish updating the display list. **Main display** follows the current main screen. If a specific monitor is selected, capture waits for it to return. You can choose a different display in Settings or press Pause to cancel automatic recovery.
+- **Interrupted connection.** If Back to Bug loses its connection to the macOS capture service, it clears the buffer and retries after 0.5, 1, 2, 4, and 8 seconds. Press Pause to cancel. After five unsuccessful retries, recording pauses with an error. Recording for 30 seconds resets the retry limit.
 - **Stalled capture.** If macOS sends no screen callbacks for 3 seconds, the recorder clears the stale buffer and restarts capture. A second stall within 30 seconds pauses recording with an error. An unchanged desktop still counts as live when macOS sends idle callbacks.
 
 The app is currently **macOS only**.

@@ -5,10 +5,10 @@ import ScreenCaptureKit
 import ServiceManagement
 
 enum RecorderState {
-  case permission, paused, starting, waitingForDisplay, recording
+  case permission, paused, starting, waitingForDisplay, reconnecting, recording
 
   var wantsCapture: Bool {
-    self == .recording || self == .starting || self == .waitingForDisplay
+    self == .recording || self == .starting || self == .waitingForDisplay || self == .reconnecting
   }
 
   var label: String {
@@ -17,9 +17,28 @@ enum RecorderState {
     case .paused: return "Paused"
     case .starting: return "Starting"
     case .waitingForDisplay: return "Waiting for display"
+    case .reconnecting: return "Reconnecting"
     case .recording: return "Recording"
     }
   }
+}
+
+struct CaptureRetries {
+  static let delays: ArraySlice<Int> = [500, 1000, 2000, 4000, 8000]
+  private var remaining = delays
+  private var recordingSince: TimeInterval?
+
+  mutating func recordingStarted(now: TimeInterval) {
+    recordingSince = now
+  }
+
+  // A stream can start successfully and immediately lose its connection again.
+  mutating func recordingEnded(now: TimeInterval) {
+    if let recordingSince, now - recordingSince >= 30 { self = CaptureRetries() }
+    recordingSince = nil
+  }
+
+  mutating func nextDelay() -> Int? { remaining.popFirst() }
 }
 
 struct DisplayChoice: Identifiable {
@@ -56,14 +75,21 @@ final class AppModel: ObservableObject {
   private var timer: Timer?
   private var resumeAfterSleep = false
   private var nextRecovery: TimeInterval = 0
-  private var displayRetry: Task<Void, Never>?
-  private var displayAttempts = 0
+  private var retry: Task<Void, Never>?
+  private var stopping: Task<Void, Never>?
+  private var displayRetries = CaptureRetries.delays
+  private var connectionRetries = CaptureRetries()
   private var observers: [NSObjectProtocol] = []
+  private let hasAccess: () -> Bool
   private let loadContent: () async throws -> SCShareableContent
 
-  init(loadContent: @escaping () async throws -> SCShareableContent = {
-    try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-  }) {
+  init(
+    hasAccess: @escaping () -> Bool = CGPreflightScreenCaptureAccess,
+    loadContent: @escaping () async throws -> SCShareableContent = {
+      try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    }
+  ) {
+    self.hasAccess = hasAccess
     self.loadContent = loadContent
   }
 
@@ -78,7 +104,7 @@ final class AppModel: ObservableObject {
   func prepare() {
     shortcut.action = { [weak self] in self?.saveReplay() }
     registerShortcut()
-    state = CGPreflightScreenCaptureAccess() ? .paused : .permission
+    state = hasAccess() ? .paused : .permission
     timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self, let engine = self.engine else { return }
@@ -132,61 +158,85 @@ final class AppModel: ObservableObject {
 
   func displayChanged() async {
     guard state.wantsCapture else { return }
-    displayAttempts = 0
+    displayRetries = CaptureRetries.delays
     await waitForDisplay()
   }
 
   // The stream can lose its source before AppKit reports the new display layout.
   private func waitForDisplay() async {
-    let delays = [500, 1000, 2000, 4000, 8000]
-    let operation = UUID()
-    errorMessage = nil
-    await tearDown(operation: operation, state: .waitingForDisplay)
-    guard generation == operation else { return }
-    guard displayAttempts < delays.count else {
+    connectionRetries.recordingEnded(now: ProcessInfo.processInfo.systemUptime)
+    guard let delay = displayRetries.popFirst() else {
       errorMessage = "Waiting for a display to connect. Pause and resume to retry now."
+      await tearDown(operation: UUID(), state: .waitingForDisplay)
       return
     }
-    let delay = delays[displayAttempts]
-    displayAttempts += 1
-    displayRetry = Task { [weak self] in
+    await scheduleRetry(after: delay, state: .waitingForDisplay)
+  }
+
+  private func scheduleRetry(after delay: Int, state: RecorderState) async {
+    let operation = UUID()
+    errorMessage = nil
+    await tearDown(operation: operation, state: state)
+    guard generation == operation else { return }
+    retry = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(delay))
       guard !Task.isCancelled, let self, self.generation == operation else { return }
-      self.displayRetry = nil
+      self.retry = nil
       await self.start()
     }
   }
 
   private func captureFailed(_ error: Error) async {
+    guard hasAccess() else {
+      await permissionDenied()
+      return
+    }
+    let now = ProcessInfo.processInfo.systemUptime
     let nsError = error as NSError
     if nsError.domain == SCStreamErrorDomain {
       switch SCStreamError.Code(rawValue: nsError.code) {
       case .noCaptureSource, .noDisplayList, .noWindowList, .failedToStart:
         await waitForDisplay()
         return
+      case .failedApplicationConnectionInterrupted, .failedApplicationConnectionInvalid:
+        connectionRetries.recordingEnded(now: now)
+        if let delay = connectionRetries.nextDelay() {
+          await scheduleRetry(after: delay, state: .reconnecting)
+          return
+        }
       default: break
       }
     }
-    let now = ProcessInfo.processInfo.systemUptime
     if error is CaptureStalled, now >= nextRecovery {
       nextRecovery = now + 30
       await stop(restart: true)
       return
     }
-    let denied = !CGPreflightScreenCaptureAccess()
-    errorMessage = denied
-      ? "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
-      : error.localizedDescription
-    await tearDown(operation: UUID(), state: denied ? .permission : .paused)
+    errorMessage = error.localizedDescription
+    await tearDown(operation: UUID(), state: .paused)
+  }
+
+  private func permissionDenied() async {
+    errorMessage =
+      "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
+    await tearDown(operation: UUID(), state: .permission)
   }
 
   func start() async {
     guard state != .starting && state != .recording else { return }
-    if state != .waitingForDisplay { displayAttempts = 0 }
+    if !state.wantsCapture {
+      displayRetries = CaptureRetries.delays
+      connectionRetries = CaptureRetries()
+    } else if !hasAccess() {
+      await permissionDenied()
+      return
+    }
     state = .starting
     errorMessage = nil
     let operation = UUID()
     generation = operation
+    await stopping?.value
+    guard generation == operation else { return }
     do {
       let content = try await loadContent()
       guard generation == operation else { return }
@@ -218,7 +268,8 @@ final class AppModel: ObservableObject {
         await capture.stop()
         return
       }
-      displayAttempts = 0
+      displayRetries = CaptureRetries.delays
+      connectionRetries.recordingStarted(now: ProcessInfo.processInfo.systemUptime)
       state = .recording
     } catch {
       guard generation == operation else { return }
@@ -227,14 +278,17 @@ final class AppModel: ObservableObject {
   }
 
   private func tearDown(operation: UUID, state nextState: RecorderState) async {
-    displayRetry?.cancel()
-    displayRetry = nil
+    retry?.cancel()
+    retry = nil
     generation = operation
-    let capture = engine
+    if let capture = engine {
+      stopping = Task { await capture.stop() }
+    }
     engine = nil
     state = nextState
     bufferedSeconds = 0
-    await capture?.stop()
+    await stopping?.value
+    if generation == operation { stopping = nil }
   }
 
   func stop(restart: Bool = false) async {
