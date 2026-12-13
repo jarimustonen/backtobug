@@ -179,6 +179,7 @@ private struct TrimStrip: View {
   let session: EditorSession
   let clip: ReplayEdit
   private enum DragTarget {
+    case range
     case start(CGFloat)
     case end(CGFloat)
     case playhead
@@ -216,10 +217,13 @@ private struct TrimStrip: View {
       .contentShape(Rectangle().inset(by: -14))
       .gesture(
         DragGesture(minimumDistance: 0).onChanged { drag in
+          guard width > 0 else { return }
           let x = drag.startLocation.x
           if target == nil {
             initial = clip
-            if x <= start + 3 && x >= start - 16 {
+            if session.shiftAtMouseDown {
+              target = .range
+            } else if x <= start + 3 && x >= start - 16 {
               target = .start(x - start)
             } else if x >= end - 3 && x <= end + 16 {
               target = .end(x - end)
@@ -229,6 +233,10 @@ private struct TrimStrip: View {
           }
           let secondsPerPoint = clip.duration / width
           switch target {
+          case .range:
+            if abs(drag.translation.width) >= 2 {
+              session.selectRange(from: x * secondsPerPoint, to: drag.location.x * secondsPerPoint)
+            }
           case .start(let offset):
             session.trim(
               start: true, to: (drag.location.x - offset) * secondsPerPoint, dragging: true)
@@ -238,12 +246,19 @@ private struct TrimStrip: View {
           default: session.seek(drag.location.x * secondsPerPoint)
           }
         }.onEnded { _ in
-          if let initial { session.finishTrim(from: initial) }
+          if let initial {
+            session.finishTrim(from: initial)
+            if case .range = target, let edit = session.edit,
+              edit.start != initial.start || edit.end != initial.end
+            {
+              session.seek(edit.start)
+            }
+          }
           initial = nil
           target = nil
         })
     }
-    .help("Drag the yellow handles to trim, or scrub the filmstrip and press I or O.")
+    .help("Shift-drag to select a range. Drag to scrub, or adjust the yellow handles to trim.")
   }
 
   private var handle: some View {

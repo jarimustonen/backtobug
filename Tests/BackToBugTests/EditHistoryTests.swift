@@ -7,6 +7,37 @@ import XCTest
 
 final class EditHistoryTests: XCTestCase {
   @MainActor
+  func testRangeDragReplacesTrimInEitherDirectionAndUndoesAsOneEdit() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try await makeClip(at: url)
+    let session = EditorSession(url: url, model: AppModel())
+    var before = try await ReplayEdit(url: url)
+    before.trimEnd(to: 0.1)
+    session.edit = before
+    session.selectRange(from: 0.301, to: 0.399)
+    XCTAssertEqual(session.edit?.start, 0.3)
+    XCTAssertEqual(session.edit?.end, 0.4)
+    session.selectRange(from: 0.301, to: 0.201)
+    XCTAssertEqual(session.edit?.start, 0.2)
+    XCTAssertEqual(session.edit?.end, 0.3)
+    session.finishTrim(from: before)
+    session.history.undo()
+    XCTAssertEqual(session.edit?.start, 0)
+    XCTAssertEqual(session.edit?.end, 0.1)
+    session.history.redo()
+    XCTAssertEqual(session.edit?.start, 0.2)
+    XCTAssertEqual(session.edit?.end, 0.3)
+
+    session.selectRange(from: 0.499, to: 2)
+    XCTAssertEqual(session.edit?.start, before.duration - before.frame)
+    XCTAssertEqual(session.edit?.end, before.duration)
+    session.selectRange(from: 1, to: -1)
+    XCTAssertEqual(session.edit?.start, 0)
+    XCTAssertEqual(session.edit?.end, before.duration)
+  }
+
+  @MainActor
   func testSeparateDragsUndoIndependentlyAndRestoreZoom() async throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
     defer { try? FileManager.default.removeItem(at: url) }

@@ -21,6 +21,13 @@ final class ReplayWindow: NSWindow {
     if let screen = screen { setFrame(frame.intersection(screen.visibleFrame), display: false) }
   }
 
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown {
+      session.shiftAtMouseDown = event.modifierFlags.contains(.shift)
+    }
+    super.sendEvent(event)
+  }
+
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if modifiers == .command, event.charactersIgnoringModifiers == "w" {
@@ -67,6 +74,7 @@ final class ReplayWindow: NSWindow {
 final class EditorSession {
   let url: URL
   let player = AVPlayer()
+  @ObservationIgnored var shiftAtMouseDown = false
   private let model: AppModel
   private let pasteboard: NSPasteboard
   private var lastExport: (edit: ReplayEdit, url: URL)?
@@ -199,6 +207,13 @@ final class EditorSession {
     self.edit?.trimStart(to: 0)
     self.edit?.trimEnd(to: edit.duration)
     finishTrim(from: edit)
+  }
+
+  func selectRange(from anchor: Double, to cursor: Double) {
+    guard var clip = edit else { return }
+    clip.selectRange(from: anchor, to: cursor)
+    edit = clip
+    seek(cursor < anchor ? clip.start : clip.end - clip.frame)
   }
 
   func trim(start: Bool, to seconds: Double, dragging: Bool = false) {

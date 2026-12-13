@@ -43,6 +43,13 @@ public struct ReplayEdit {
     end = min(duration, max(time, start + frame))
   }
 
+  public mutating func selectRange(from anchor: Double, to cursor: Double) {
+    let lower = (min(anchor, cursor) / frame).rounded() * frame
+    let upper = (max(anchor, cursor) / frame).rounded() * frame
+    start = min(duration - frame, max(0, lower))
+    trimEnd(to: upper)
+  }
+
   /// Round inward so neighboring pixels stay outside the encoded frame.
   public var pixels: CGRect {
     let bounds = crop.standardized.intersection(CGRect(origin: .zero, size: size))

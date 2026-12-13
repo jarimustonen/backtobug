@@ -34,7 +34,7 @@ Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to pl
 
 The editor opens after each save, paused near the end. You can reopen it with the crop button beside a recent replay.
 
-1. Drag the yellow handles to trim. For precise cuts, scrub the filmstrip, step with **←** and **→**, and press **I** on the first frame and **O** on the last frame to keep.
+1. **Shift-drag** anywhere on the filmstrip in either direction to select a time range. Release and press **Space** to play from the start of the selection. Drag the yellow handles to refine it. For precise cuts, scrub the filmstrip, step with **←** and **→**, and press **I** on the first frame and **O** on the last frame to keep.
 2. Drag a rectangle on the video. When you release, the preview zooms in with room to drag the edges outward. Drag inside to move the crop, or choose **Show full frame** to make a larger adjustment without losing the selection.
 3. Use **Space** to play or pause. Trimming automatically loops the selection. Press **L** or click the loop button to override this for the current editor window. Looping and the ¼× and ½× speeds only affect the preview.
 4. Choose **Export copy** (**⌘S**) to reveal a new MP4 in Finder, or **Copy edited clip path** (**⇧⌘C**) to put its full path on the clipboard without opening Finder. The latter reuses the last export from this window if the crop and trim still match and the file exists.
