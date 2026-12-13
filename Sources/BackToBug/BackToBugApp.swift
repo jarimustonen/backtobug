@@ -33,11 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
     guard
       let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
-      let url = URL(string: text), let command = RemoteCommand(url: url)
+      let url = URL(string: text), let request = RemoteRequest(url: url)
     else { return }
-    switch command {
-    case .save(let id): model.saveReplay(requestID: id)
-    }
+    model.handle(request)
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {

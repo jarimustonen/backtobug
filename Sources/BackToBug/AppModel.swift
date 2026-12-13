@@ -178,7 +178,7 @@ final class AppModel: ObservableObject {
   }
 
   /// Saves the buffered replay. `requestID` is set for requests from the URL scheme or CLI, whose
-  /// result is reported in `last-save.json` under that id.
+  /// result is reported in `last-command.json` under that id.
   func saveReplay(requestID: String = "") {
     guard canSave, let capture = engine else {
       let reason =
@@ -188,7 +188,7 @@ final class AppModel: ObservableObject {
           ? "Recording is paused. Resume recording in Back to Bug first."
           : "Nothing is buffered yet. Try again in a few seconds."
       if !requestID.isEmpty {
-        SaveReport(id: requestID, status: SaveReport.failed, error: reason, date: Date()).write()
+        report(requestID, "save", error: reason)
       }
       return
     }
@@ -212,16 +212,62 @@ final class AppModel: ObservableObject {
         }.value
         let seconds = Int(snapshot.duration.rounded())
         savedMessage = "Saved \(seconds) seconds"
-        SaveReport(
-          id: requestID, status: SaveReport.saved, path: url.path, seconds: seconds, date: Date()
-        ).write()
+        report(requestID, "save", path: url.path, seconds: seconds)
         await refreshClips()
         onSave?()
       } catch {
         errorMessage = error.localizedDescription
-        SaveReport(
-          id: requestID, status: SaveReport.failed, error: error.localizedDescription, date: Date()
-        ).write()
+        report(requestID, "save", error: error.localizedDescription)
+      }
+    }
+  }
+
+  var stateName: String {
+    switch state {
+    case .permission: "permission"
+    case .paused: "paused"
+    case .starting: "starting"
+    case .recording: "recording"
+    }
+  }
+
+  /// Writes the answer to a remote request. Saves from the shortcut or menu (empty id) are recorded
+  /// too, so `last-command.json` always describes the latest save.
+  func report(
+    _ id: String, _ command: String, path: String? = nil, seconds: Int? = nil, error: String? = nil
+  ) {
+    ControlReport(
+      id: id, command: command, status: error == nil ? ControlReport.ok : ControlReport.failed,
+      state: stateName, bufferedSeconds: bufferedSeconds, path: path, seconds: seconds,
+      error: error, date: Date()
+    ).write()
+  }
+
+  /// Handles one request from the URL scheme or CLI.
+  func handle(_ request: RemoteRequest) {
+    switch request.command {
+    case .save: saveReplay(requestID: request.id)
+    case .status: report(request.id, "status")
+    case .start:
+      resumeAfterSleep = false
+      Task {
+        await start()
+        if state == .recording {
+          report(request.id, "start")
+        } else {
+          report(
+            request.id, "start",
+            error: errorMessage
+              ?? (state == .permission
+                ? "Screen recording is not allowed. Allow Back to Bug in System Settings."
+                : "Recording did not start."))
+        }
+      }
+    case .pause:
+      resumeAfterSleep = false
+      Task {
+        await stop()
+        report(request.id, "pause")
       }
     }
   }
