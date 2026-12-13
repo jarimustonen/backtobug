@@ -9,6 +9,6 @@ let package = Package(
     .target(name: "ReplayCore"),
     .executableTarget(name: "BackToBug", dependencies: ["ReplayCore"]),
     .testTarget(name: "ReplayCoreTests", dependencies: ["ReplayCore"]),
-    .testTarget(name: "BackToBugTests", dependencies: ["BackToBug"]),
+    .testTarget(name: "BackToBugTests", dependencies: ["BackToBug", "ReplayCore"]),
   ]
 )

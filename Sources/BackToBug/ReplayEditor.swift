@@ -9,6 +9,7 @@ private func timestamp(_ seconds: Double) -> String {
 
 struct ReplayEditor: View {
   @Bindable var session: EditorSession
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     Group {
@@ -21,18 +22,22 @@ struct ReplayEditor: View {
             Text("\(Int(clip.pixels.width)) × \(Int(clip.pixels.height))").foregroundStyle(
               .secondary)
             Spacer()
-            Button("Reset crop") {
-              session.edit?.crop = CGRect(origin: .zero, size: clip.size)
-            }.disabled(clip.crop.size == clip.size)
+            if clip.crop.size != clip.size {
+              Button(session.focus == nil ? "Zoom to crop" : "Show full frame") {
+                session.focus = session.focus == nil ? clip.crop : nil
+              }
+            }
+            Button("Reset crop", action: session.resetCrop).disabled(clip.crop.size == clip.size)
           }.padding(.horizontal, 18).padding(.vertical, 10)
           GeometryReader { proxy in
-            let rect = AVMakeRect(
-              aspectRatio: clip.size, insideRect: CGRect(origin: .zero, size: proxy.size))
+            let rect = previewFrame(video: clip.size, viewport: proxy.size, focus: session.focus)
             PlayerSurface(player: session.player)
               .overlay { CropOverlay(session: session, clip: clip) }
               .frame(width: rect.width, height: rect.height)
               .position(x: rect.midX, y: rect.midY)
-          }.padding(12).background(Color.black)
+              .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: session.focus)
+          }
+          .padding(12).clipped().contentShape(Rectangle()).background(Color.black)
           VStack(spacing: 12) {
             controls(clip)
             TrimStrip(session: session, clip: clip)
@@ -40,10 +45,8 @@ struct ReplayEditor: View {
             HStack {
               Text("\(timestamp(clip.start)) – \(timestamp(clip.end))")
                 .monospacedDigit().foregroundStyle(.secondary)
-              Button("Reset trim") {
-                session.edit?.trimStart(to: 0)
-                session.edit?.trimEnd(to: clip.duration)
-              }.disabled(clip.start == 0 && clip.end == clip.duration)
+              Button("Reset trim", action: session.resetTrim)
+                .disabled(clip.start == 0 && clip.end == clip.duration)
               Spacer()
               if session.exporting {
                 ProgressView().controlSize(.small)
@@ -122,6 +125,25 @@ struct ReplayEditor: View {
   }
 }
 
+/// Fit the selection with room to drag its edges. Keep the video centered on
+/// axes where it fits, and pan only as far as the source allows on other axes.
+func previewFrame(video: CGSize, viewport: CGSize, focus: CGRect?) -> CGRect {
+  guard viewport.width > 0, viewport.height > 0 else { return .zero }
+  let fit = min(viewport.width / video.width, viewport.height / video.height)
+  let crop = focus ?? CGRect(origin: .zero, size: video)
+  let zoom = 0.8 * min(viewport.width / crop.width, viewport.height / crop.height)
+  let scale = min(6 * fit, max(fit, zoom))
+  func origin(_ length: CGFloat, _ available: CGFloat, _ center: CGFloat) -> CGFloat {
+    let spare = available - length * scale
+    if spare >= 0 { return spare / 2 }
+    return max(spare, min(0, available / 2 - center * scale))
+  }
+  return CGRect(
+    x: origin(video.width, viewport.width, crop.midX),
+    y: origin(video.height, viewport.height, crop.midY),
+    width: video.width * scale, height: video.height * scale)
+}
+
 private struct PlayerSurface: NSViewRepresentable {
   let player: AVPlayer
 
@@ -144,6 +166,7 @@ private struct TrimStrip: View {
     case playhead
   }
   @State private var target: DragTarget?
+  @State private var initial: ReplayEdit?
 
   var body: some View {
     GeometryReader { geometry in
@@ -177,6 +200,7 @@ private struct TrimStrip: View {
         DragGesture(minimumDistance: 0).onChanged { drag in
           let x = drag.startLocation.x
           if target == nil {
+            initial = clip
             if x <= start + 3 && x >= start - 16 {
               target = .start(x - start)
             } else if x >= end - 3 && x <= end + 16 {
@@ -188,12 +212,18 @@ private struct TrimStrip: View {
           let secondsPerPoint = clip.duration / width
           switch target {
           case .start(let offset):
-            session.trim(start: true, to: (drag.location.x - offset) * secondsPerPoint)
+            session.trim(
+              start: true, to: (drag.location.x - offset) * secondsPerPoint, dragging: true)
           case .end(let offset):
-            session.trim(start: false, to: (drag.location.x - offset) * secondsPerPoint)
+            session.trim(
+              start: false, to: (drag.location.x - offset) * secondsPerPoint, dragging: true)
           default: session.seek(drag.location.x * secondsPerPoint)
           }
-        }.onEnded { _ in target = nil })
+        }.onEnded { _ in
+          if let initial { session.finishTrim(from: initial) }
+          initial = nil
+          target = nil
+        })
     }
     .help("Drag the yellow handles to trim, or scrub the filmstrip and press I or O.")
   }

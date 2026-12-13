@@ -40,7 +40,10 @@ struct CropOverlay: View {
           let point = CGPoint(x: drag.location.x / scale, y: drag.location.y / scale)
           let next = selection(initial, from: start, to: point, tolerance: 9 / scale)
           if next.width >= 17 && next.height >= 17 { session.edit?.crop = next }
-        }.onEnded { _ in initial = nil })
+        }.onEnded { _ in
+          if let initial { session.finishCrop(from: initial) }
+          initial = nil
+        })
     }
   }
 

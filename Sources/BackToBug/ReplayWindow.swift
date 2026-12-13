@@ -27,7 +27,16 @@ final class ReplayWindow: NSWindow {
       performClose(nil)
       return true
     }
-    guard modifiers.isEmpty, session.edit != nil, !session.exporting else {
+    guard session.edit != nil, !session.exporting else {
+      return super.performKeyEquivalent(with: event)
+    }
+    if event.charactersIgnoringModifiers?.lowercased() == "z",
+      modifiers == .command || modifiers == [.command, .shift]
+    {
+      if modifiers.contains(.shift) { session.history.redo() } else { session.history.undo() }
+      return true
+    }
+    guard modifiers.isEmpty else {
       return super.performKeyEquivalent(with: event)
     }
     switch event.keyCode {
@@ -52,6 +61,8 @@ final class EditorSession {
   private let model: AppModel
   @ObservationIgnored private var timeObserver: Any?
   var edit: ReplayEdit?
+  var focus: CGRect?
+  let history = UndoManager()
   var position = 0.0
   var speed: Float = 1 {
     didSet { if player.rate != 0 { player.rate = speed } }
@@ -64,6 +75,8 @@ final class EditorSession {
   init(url: URL, model: AppModel) {
     self.url = url
     self.model = model
+    history.levelsOfUndo = 100
+    history.groupsByEvent = false
     timeObserver = player.addPeriodicTimeObserver(
       forInterval: CMTime(value: 1, timescale: 30),
       queue: .main
@@ -117,11 +130,60 @@ final class EditorSession {
     seek((floor(position / edit.frame + 0.0001) + Double(count)) * edit.frame)
   }
 
-  func trim(start: Bool, to seconds: Double) {
+  func finishCrop(from previous: CGRect) {
+    guard let edit, previous != edit.crop else { return }
+    registerCrop(previous, focus: focus)
+    focus = edit.crop.size == edit.size ? nil : edit.crop
+  }
+
+  private func registerChange(_ restore: @escaping (EditorSession) -> Void) {
+    let group = !history.isUndoing && !history.isRedoing
+    if group { history.beginUndoGrouping() }
+    history.registerUndo(withTarget: self, handler: restore)
+    if group { history.endUndoGrouping() }
+  }
+
+  private func registerCrop(_ crop: CGRect, focus: CGRect?) {
+    registerChange { session in
+      guard let current = session.edit else { return }
+      session.registerCrop(current.crop, focus: session.focus)
+      session.edit?.crop = crop
+      session.focus = focus
+    }
+  }
+
+  func resetCrop() {
+    guard let edit else { return }
+    self.edit?.crop = CGRect(origin: .zero, size: edit.size)
+    finishCrop(from: edit.crop)
+  }
+
+  func finishTrim(from previous: ReplayEdit) {
+    guard let edit, previous.start != edit.start || previous.end != edit.end else { return }
+    registerChange { session in
+      guard let current = session.edit else { return }
+      var restored = previous
+      restored.crop = current.crop
+      session.edit = restored
+      session.finishTrim(from: current)
+      session.seek(previous.start != current.start ? previous.start : previous.end - previous.frame)
+    }
+  }
+
+  func resetTrim() {
+    guard let edit else { return }
+    self.edit?.trimStart(to: 0)
+    self.edit?.trimEnd(to: edit.duration)
+    finishTrim(from: edit)
+  }
+
+  func trim(start: Bool, to seconds: Double, dragging: Bool = false) {
     guard var clip = edit else { return }
+    let previous = clip
     let snapped = (seconds / clip.frame).rounded() * clip.frame
     if start { clip.trimStart(to: snapped) } else { clip.trimEnd(to: snapped) }
     edit = clip
+    if !dragging { finishTrim(from: previous) }
     seek(start ? clip.start : clip.end - clip.frame)
   }
 
