@@ -5,6 +5,8 @@ import SwiftUI
 @main
 enum BackToBugApp {
   @MainActor static func main() {
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    if CommandLineClient.handles(arguments) { exit(CommandLineClient.run(arguments)) }
     let application = NSApplication.shared
     let delegate = AppDelegate()
     application.delegate = delegate
@@ -20,6 +22,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var subscriptions = Set<AnyCancellable>()
   private var savedIndicator = false
   private var saveIndicatorReset: DispatchWorkItem?
+
+  func applicationWillFinishLaunching(_ notification: Notification) {
+    // Registered before launch finishes so that a URL that starts the app is not lost.
+    NSAppleEventManager.shared().setEventHandler(
+      self, andSelector: #selector(handleURL(_:reply:)),
+      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+  }
+
+  @objc private func handleURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+    guard
+      let text = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+      let url = URL(string: text), let command = RemoteCommand(url: url)
+    else { return }
+    switch command {
+    case .save(let id): model.saveReplay(requestID: id)
+    }
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)

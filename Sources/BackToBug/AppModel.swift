@@ -177,8 +177,21 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func saveReplay() {
-    guard canSave, let capture = engine else { return }
+  /// Saves the buffered replay. `requestID` is set for requests from the URL scheme or CLI, whose
+  /// result is reported in `last-save.json` under that id.
+  func saveReplay(requestID: String = "") {
+    guard canSave, let capture = engine else {
+      let reason =
+        isSaving
+        ? "A replay is already being saved."
+        : state != .recording
+          ? "Recording is paused. Resume recording in Back to Bug first."
+          : "Nothing is buffered yet. Try again in a few seconds."
+      if !requestID.isEmpty {
+        SaveReport(id: requestID, status: SaveReport.failed, error: reason, date: Date()).write()
+      }
+      return
+    }
     isSaving = true
     errorMessage = nil
     savedMessage = nil
@@ -187,7 +200,7 @@ final class AppModel: ObservableObject {
       defer { isSaving = false }
       do {
         let snapshot = try await capture.snapshot()
-        try await Task.detached(priority: .userInitiated) {
+        let url = try await Task.detached(priority: .userInitiated) { () -> URL in
           try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
           let formatter = DateFormatter()
           formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
@@ -195,11 +208,21 @@ final class AppModel: ObservableObject {
             "Back to Bug \(formatter.string(from: Date())) \(UUID().uuidString.prefix(6)).mp4"
           let url = folder.appendingPathComponent(name)
           try await ReplayExporter.save(snapshot, to: url)
+          return url
         }.value
-        savedMessage = "Saved \(Int(snapshot.duration.rounded())) seconds"
+        let seconds = Int(snapshot.duration.rounded())
+        savedMessage = "Saved \(seconds) seconds"
+        SaveReport(
+          id: requestID, status: SaveReport.saved, path: url.path, seconds: seconds, date: Date()
+        ).write()
         await refreshClips()
         onSave?()
-      } catch { errorMessage = error.localizedDescription }
+      } catch {
+        errorMessage = error.localizedDescription
+        SaveReport(
+          id: requestID, status: SaveReport.failed, error: error.localizedDescription, date: Date()
+        ).write()
+      }
     }
   }
 

@@ -14,6 +14,13 @@
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>app.backtobug.mac</string>
+            <key>CFBundleURLSchemes</key><array><string>backtobug</string></array>
+        </dict>
+    </array>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSScreenCaptureUsageDescription</key><string>Back to Bug keeps a rolling screen replay so you can save the steps that led to a bug.</string>
 </dict>

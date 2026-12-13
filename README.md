@@ -47,6 +47,20 @@ Open **Settings** at the bottom of the panel to change:
 
 Click **Save changes** to apply your settings. Pause recording from the panel whenever you need to; pausing clears the rolling buffer.
 
+## Save from a script or an agent
+
+A replay can be saved without the shortcut, for example by a coding agent that notices a failure:
+
+```sh
+"/Applications/Back to Bug.app/Contents/MacOS/BackToBug" save
+```
+
+The command asks the running app to save a replay and prints the path of the MP4. `--json` prints the full report and `--timeout SECONDS` (default 30) limits the wait. Exit codes: 0 saved, 2 usage, 3 the app is not running, 4 the app could not save (recording is paused, nothing is buffered yet, or the export failed), 5 no answer in time. Over SSH it works the same way; the Mac must be logged in so the app is running.
+
+Under the hood this is the URL `backtobug://save?id=ID`, which you can open yourself with `open -g`. Every save, whatever triggered it, writes its result to `~/Library/Application Support/Back to Bug/last-save.json` (`id`, `status`, `path`, `seconds`, `error`, `date`). A request with an `id` is answered under that id. The app does not come to the front, and recording continues.
+
+Any local program, and any web page that can open a URL, can ask for a save this way. The clip lands in the replay folder and is not sent anywhere.
+
 ## Privacy and limits
 
 - **Local processing.** No accounts, uploads, analytics, or network requests. Screen recording and video encoding happen on your Mac.
