@@ -95,7 +95,8 @@ final class EditorSession {
       let values = try? file.resourceValues(forKeys: [
         .fileResourceIdentifierKey, .generationIdentifierKey,
       ]),
-      let id = values.fileResourceIdentifier, let generation = values.generationIdentifier
+      let id = values.fileResourceIdentifier as? NSObject,
+      let generation = values.generationIdentifier as? NSObject
     else { return nil }
     return [id, generation]
   }
@@ -293,7 +294,20 @@ final class EditorSession {
     }
   }
 
-  private func copy(_ data: Data, type: NSPasteboard.PasteboardType, message: String) {
+  private static var latestCopy = UUID()
+
+  private func beginCopy() -> (id: UUID, changeCount: Int) {
+    Self.latestCopy = UUID()
+    return (Self.latestCopy, pasteboard.changeCount)
+  }
+
+  private func copy(
+    _ data: Data, type: NSPasteboard.PasteboardType, message: String,
+    request: (id: UUID, changeCount: Int)
+  ) {
+    guard request.id == Self.latestCopy, request.changeCount == pasteboard.changeCount else {
+      return
+    }
     pasteboard.clearContents()
     if pasteboard.setData(data, forType: type) {
       showNotice(message)
@@ -306,6 +320,7 @@ final class EditorSession {
   func copyFrame() -> Task<Void, Never>? {
     guard canCopyFrame, player.rate == 0, let edit else { return nil }
     let time = position
+    let request = beginCopy()
     frameTask = Task {
       defer { frameTask = nil }
       do {
@@ -313,7 +328,7 @@ final class EditorSession {
         guard !Task.isCancelled, self.edit?.pixels == edit.pixels, position == time, !playing else {
           return
         }
-        copy(png, type: .png, message: "Frame copied")
+        copy(png, type: .png, message: "Frame copied", request: request)
       } catch { self.error = error.localizedDescription }
     }
     return frameTask
@@ -327,11 +342,12 @@ final class EditorSession {
   @discardableResult
   private func saveCopy(copyPath: Bool) -> Task<Void, Never>? {
     guard let edit, !exporting, !copyingFrame else { return nil }
-    if copyPath, let lastExport, lastExport.edit.start == edit.start,
+    let request = copyPath ? beginCopy() : nil
+    if let request, let lastExport, lastExport.edit.start == edit.start,
       lastExport.edit.end == edit.end, lastExport.edit.pixels == edit.pixels,
       fileVersion(at: lastExport.url) == lastExport.version
     {
-      copy(Data(lastExport.url.path.utf8), type: .string, message: "Path copied")
+      copy(Data(lastExport.url.path.utf8), type: .string, message: "Path copied", request: request)
       return nil
     }
     pause()
@@ -345,8 +361,8 @@ final class EditorSession {
         let output = try await edit.export()
         guard !Task.isCancelled else { return }
         lastExport = fileVersion(at: output).map { (edit, output, $0) }
-        if copyPath {
-          copy(Data(output.path.utf8), type: .string, message: "Path copied")
+        if let request {
+          copy(Data(output.path.utf8), type: .string, message: "Path copied", request: request)
         } else {
           NSWorkspace.shared.activateFileViewerSelecting([output])
         }

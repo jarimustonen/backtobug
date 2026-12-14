@@ -89,6 +89,7 @@ final class ConnectionRecoveryTests: XCTestCase {
   @MainActor
   func testNoRetryWithoutPermissionOrForUnrelatedErrors() async {
     let denied = AppModel(hasAccess: { false }) {
+      XCTFail("Automatic start must wait for screen access before discovery")
       throw SCStreamError(.failedApplicationConnectionInterrupted)
     }
     await denied.start()

@@ -231,14 +231,11 @@ final class AppModel: ObservableObject {
     await tearDown(operation: UUID(), state: .permission)
   }
 
-  func start() async {
+  func start(requestAccess: Bool = false) async {
     guard state != .starting && state != .recording else { return }
     if !state.wantsCapture {
       displayRetries = CaptureRetries.delays
       connectionRetries = CaptureRetries()
-    } else if !hasAccess() {
-      await permissionDenied()
-      return
     }
     state = .starting
     errorMessage = nil
@@ -246,6 +243,10 @@ final class AppModel: ObservableObject {
     generation = operation
     await stopping?.value
     guard generation == operation else { return }
+    if !requestAccess && !hasAccess() {
+      await permissionDenied()
+      return
+    }
     do {
       let content = try await loadContent()
       guard generation == operation else { return }

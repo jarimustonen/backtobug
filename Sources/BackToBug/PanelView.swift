@@ -81,14 +81,10 @@ struct PanelView: View {
         }
         Spacer(minLength: 4)
         Button(action: model.toggleRecording) {
-          if model.isBusy {
-            ProgressView().controlSize(.small).frame(width: 16, height: 16)
-          } else {
-            Text(model.state.wantsCapture ? "Pause & clear" : "Resume")
-          }
+          Text(model.state.wantsCapture ? "Pause & clear" : "Resume")
         }
         .buttonStyle(.bordered).controlSize(.regular)
-        .disabled(model.isBusy || model.state == .permission)
+        .disabled(model.state == .permission)
         .accessibilityLabel(
           model.state.wantsCapture ? "Pause recording and clear the buffer" : "Resume recording"
         )
@@ -236,7 +232,7 @@ struct PanelView: View {
       .font(.system(size: 12)).foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
       Button {
-        Task { await model.start() }
+        Task { await model.start(requestAccess: true) }
       } label: {
         Text("Enable screen recording").frame(maxWidth: .infinity, minHeight: 24)
       }.buttonStyle(.borderedProminent).controlSize(.large)

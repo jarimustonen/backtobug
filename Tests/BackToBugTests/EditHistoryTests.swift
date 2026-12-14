@@ -101,12 +101,30 @@ final class EditHistoryTests: XCTestCase {
     let full = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(board.data(forType: .png))))
     XCTAssertEqual(full.pixelsWide, 320)
     XCTAssertEqual(full.pixelsHigh, 180)
-    session.edit?.crop = CGRect(x: 60, y: 40, width: 120, height: 80)
+    session.edit?.crop = CGRect(x: 170, y: 10, width: 120, height: 80)
     await session.copyFrame()?.value
     let crop = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(board.data(forType: .png))))
     XCTAssertEqual(crop.pixelsWide, 120)
     XCTAssertEqual(crop.pixelsHigh, 80)
+    let color = try XCTUnwrap(crop.colorAt(x: 60, y: 40)?.usingColorSpace(.deviceRGB))
+    XCTAssertGreaterThan(color.redComponent, 0.8)
     XCTAssertNil(session.error)
+  }
+
+  @MainActor
+  func testPendingCopyPreservesNewerClipboardContents() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try await makeClip(at: url)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let session = EditorSession(url: url, model: AppModel(), pasteboard: board)
+    await session.load()
+    let pending = try XCTUnwrap(session.copyFrame())
+    board.clearContents()
+    board.setString("Newer copy", forType: .string)
+    await pending.value
+    XCTAssertEqual(board.string(forType: .string), "Newer copy")
   }
 
   @MainActor
@@ -180,6 +198,14 @@ final class EditHistoryTests: XCTestCase {
       kCFAllocatorDefault, 320, 180, kCVPixelFormatType_32BGRA,
       [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
     let frame = try XCTUnwrap(image)
+    CVPixelBufferLockBaseAddress(frame, [])
+    let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame))
+    let stride = CVPixelBufferGetBytesPerRow(frame)
+    memset(base, 0, CVPixelBufferGetDataSize(frame))
+    for row in 0..<90 {
+      memset(base.advanced(by: row * stride + 160 * 4), 255, 160 * 4)
+    }
+    CVPixelBufferUnlockBaseAddress(frame, [])
     for index in 0..<15 {
       try encoder.encode(frame, at: CMTime(value: Int64(index), timescale: 30))
     }
