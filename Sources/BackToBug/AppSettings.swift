@@ -1,6 +1,24 @@
 import AppKit
 import Carbon
 
+enum PermissionSetup {
+  private static let key = "screenRecordingSetupStartedAt"
+
+  static func begin(in defaults: UserDefaults = .standard, now: Date = Date()) {
+    defaults.set(now, forKey: key)
+  }
+
+  static func finish(in defaults: UserDefaults = .standard) {
+    defaults.removeObject(forKey: key)
+  }
+
+  static func consume(in defaults: UserDefaults = .standard, now: Date = Date()) -> Bool {
+    guard let started = defaults.object(forKey: key) as? Date else { return false }
+    finish(in: defaults)
+    return (0..<600).contains(now.timeIntervalSince(started))
+  }
+}
+
 enum CaptureQuality: String, Codable, CaseIterable, Identifiable {
   case efficient, balanced, sharp
   var id: String { rawValue }
