@@ -32,9 +32,24 @@ When something goes wrong, press **⌘⇧B** from any app, or open Back to Bug f
 
 Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to play it, drag it into an issue or chat to attach the MP4, or use its folder button to reveal it in Finder.
 
-Choose the crop button beside a replay to open **Trim & Crop**. Drag the yellow handles to trim and draw a rectangle on the video to crop. Choose **Export copy** to save a new MP4 beside the original and reveal it in Finder. The new row is labeled **Edited copy** so you can drag the right file into your report.
+### Trim and crop a replay
 
-Shift-drag the filmstrip to select a range. Press **L** to toggle looping, **⌘Z** to undo an edit, **⌘C** to copy the paused frame with the crop applied, or **⇧⌘C** to copy the edited clip’s path.
+Choose the crop button beside a saved replay to open **Trim & Crop**. Drag the yellow handles or Shift-drag the filmstrip to select a time range. In this example, the selection runs from 0:07 to 0:12.
+
+![Trim editor showing five seconds selected with yellow handles on the filmstrip](assets/editor-trim.png)
+
+To keep just part of the screen, drag a rectangle on the video. The editor zooms in when you release. Choose **Show full frame** to see the crop in context. **Export copy** saves a new MP4 beside the original and reveals it in Finder. The new row is labeled **Edited copy** so you can drag it into your report.
+
+<details>
+<summary>See the crop selection in dark mode</summary>
+
+![Crop editor zoomed in on the order summary, with resize handles around the area to export](assets/editor-crop.png)
+
+</details>
+
+Press **L** to toggle looping, **⌘Z** to undo an edit, **⌘C** to copy the paused frame with the crop applied, or **⇧⌘C** to copy the edited clip’s path.
+
+### Settings
 
 Open **Settings** at the bottom of the panel to change:
 
