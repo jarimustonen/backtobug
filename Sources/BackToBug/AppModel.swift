@@ -229,10 +229,12 @@ final class AppModel: ObservableObject {
   }
 
   private func permissionDenied() async {
-    errorMessage =
-      "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
+    errorMessage = Self.permissionInstructions
     await tearDown(operation: UUID(), state: .permission)
   }
+
+  private static let permissionInstructions =
+    "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
 
   func start(requestAccess: Bool = false) async {
     guard state != .starting && state != .recording else { return }
@@ -330,6 +332,7 @@ final class AppModel: ObservableObject {
   func saveReplay() { Task { _ = await saveBufferedReplay() } }
 
   private func saveBufferedReplay() async -> ControlReport {
+    guard state != .permission else { return report(.save, error: Self.permissionInstructions) }
     guard canSave, let capture = engine else {
       let reason =
         isSaving
