@@ -36,8 +36,6 @@ Choose the crop button beside a replay to open **Trim & Crop**. Drag the yellow 
 
 Shift-drag the filmstrip to select a range. Press **L** to toggle looping, **⌘Z** to undo an edit, **⌘C** to copy the paused frame with the crop applied, or **⇧⌘C** to copy the edited clip’s path.
 
-Thanks to Raine Virta ([@raine](https://github.com/raine)) for building and sharing the [original replay editor](https://github.com/raine/backtobug/commit/60f0f180fc558bf466a5deb9fe49a9d4f98c0e0b).
-
 Open **Settings** at the bottom of the panel to change:
 
 | Setting | Options |
@@ -132,16 +130,19 @@ ScreenCaptureKit captures the selected display. VideoToolbox encodes frames as H
 
 ## Contributing
 
-Bug reports, fixes, and UI improvements are welcome. You can fork the project, modify it, and distribute your changes under the MIT license.
+Have a fix or feature? [Open a pull request](https://github.com/skarpovdev/backtobug/compare) against `main` directly. Opening an issue first is optional if you’d like to discuss the idea.
 
-1. [Fork the repository](https://github.com/skarpovdev/backtobug/fork) and clone your fork.
-2. Create a branch from the latest `main`, for example `skarpov/fix-shortcut`.
-3. Keep the change focused. Run `swift test` and `bash scripts/build.sh`. For capture, shortcut, or UI changes, also try the built app on macOS.
-4. Open a pull request against `main`. Describe the problem, the change, and how you checked it. Include a screenshot for visible UI changes when useful.
+If you’re new to the project, [fork the repository](https://github.com/skarpovdev/backtobug/fork) and create a branch from the latest `main`. For code changes, run `swift test` and `bash scripts/build.sh`. For capture, shortcut, or UI changes, also try the built app on macOS. In your pull request, describe the change and how you checked it. A screenshot helps for visible changes.
 
-For a substantial feature, open an issue first so we can agree on the scope. There is no contributor agreement to sign; contributions are provided under this repository's MIT license.
+Contributions use the project’s [MIT license](LICENSE). There is no contributor agreement to sign.
 
 When [reporting a bug](https://github.com/skarpovdev/backtobug/issues/new), include the app version, macOS version, Mac model, capture settings, reproduction steps, and any error shown in the panel. Check a replay for private information before attaching it.
+
+## Contributors
+
+- [Sergey Karpov (@skarpovdev)](https://github.com/skarpovdev) created and maintains Back to Bug.
+- Thanks to [Raine Virta (@raine)](https://github.com/raine) for building and sharing the [original replay editor](https://github.com/raine/backtobug/commit/60f0f180fc558bf466a5deb9fe49a9d4f98c0e0b) and fixing capture recovery after display changes.
+- Thanks to [Jari Mustonen (@jarimustonen)](https://github.com/jarimustonen) for proposing scriptable replay capture and sharing a [prototype in issue #4](https://github.com/skarpovdev/backtobug/issues/4).
 
 ## License
 
