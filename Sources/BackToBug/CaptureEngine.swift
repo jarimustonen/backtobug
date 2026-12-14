@@ -1,15 +1,38 @@
 import ReplayCore
 import ScreenCaptureKit
+import os
 
-struct CaptureStalled: LocalizedError {
-  var errorDescription: String? {
-    "Screen updates stopped. Resume recording to start a fresh replay buffer."
+struct CaptureActivity {
+  let startedAt = ProcessInfo.processInfo.systemUptime
+  var callbackAt: TimeInterval?
+  var frameStatus: String?
+  var videoAt: TimeInterval?
+  var lastGap: CMTime?
+
+  func containsGap(since start: CMTime?) -> Bool {
+    guard let start, let lastGap else { return false }
+    return start < lastGap
+  }
+}
+
+extension SCFrameStatus {
+  fileprivate var diagnosticName: String {
+    switch self {
+    case .complete: return "complete"
+    case .idle: return "idle"
+    case .blank: return "blank"
+    case .suspended: return "suspended"
+    case .stopped: return "stopped"
+    case .started: return "started"
+    @unknown default: return "unknown"
+    }
   }
 }
 
 // Encoder state belongs to the capture queue; stream lifecycle belongs to the main actor.
 final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
   let buffer: ReplayBuffer
+  private let onBufferCleared: @Sendable (CaptureEvent) -> Void
   private let onFailure: @Sendable (Error) -> Void
   private let queue = DispatchQueue(label: "app.backtobug.capture", qos: .userInitiated)
   @MainActor private var stream: SCStream?
@@ -17,11 +40,18 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
   private var encoder: VideoEncoder?
   private var timer: DispatchSourceTimer?
   private var image: CVPixelBuffer?
-  private var health: CaptureHealth?
+  private var timeline = CaptureTimeline()
+  private var frameInterval = 1.0 / 30
+  private let activity = OSAllocatedUnfairLock(initialState: CaptureActivity())
+  var currentActivity: CaptureActivity { activity.withLock { $0 } }
   private var failed = false
 
-  init(duration: Int, onFailure: @escaping @Sendable (Error) -> Void) {
+  init(
+    duration: Int, onBufferCleared: @escaping @Sendable (CaptureEvent) -> Void,
+    onFailure: @escaping @Sendable (Error) -> Void
+  ) {
     buffer = ReplayBuffer(duration: Double(duration))
+    self.onBufferCleared = onBufferCleared
     self.onFailure = onFailure
     super.init()
   }
@@ -77,7 +107,7 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
           continuation.resume()
           return
         }
-        health = CaptureHealth(now: ProcessInfo.processInfo.systemUptime)
+        frameInterval = 1 / Double(settings.fps)
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(
           deadline: .now(), repeating: .nanoseconds(1_000_000_000 / settings.fps),
@@ -90,20 +120,15 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
   }
 
-  private func streamIsLive() -> Bool {
-    guard !failed else { return false }
-    if health?.isStalled(now: ProcessInfo.processInfo.systemUptime) == true {
-      failed = true
-      image = nil
-      buffer.reset()
-      onFailure(CaptureStalled())
-    }
-    return !failed
-  }
-
   private func encodeLatestFrame() {
-    guard streamIsLive(), let image else { return }
-    do { try encoder?.encode(image, at: CMClockGetTime(CMClockGetHostTimeClock())) } catch {
+    guard !failed, let image, let confirmed = currentActivity.videoAt,
+      let time = timeline.nextFrame(confirmedAt: confirmed, frameInterval: frameInterval)
+    else { return }
+    do {
+      let pts = CMTime(seconds: time, preferredTimescale: 1_000_000_000)
+      try encoder?.encode(image, at: pts)
+      if timeline.omittedGap { activity.withLock { $0.lastGap = pts } }
+    } catch {
       failed = true
       onFailure(error)
     }
@@ -118,11 +143,19 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
       let rawStatus = attachments.first?[.status] as? Int,
       let status = SCFrameStatus(rawValue: rawStatus)
     else { return }
-    // Idle callbacks confirm that the stream is live even on a static desktop.
-    health?.receivedFrame(now: ProcessInfo.processInfo.systemUptime)
-    if status == .complete, let surface = CMSampleBufferGetImageBuffer(sample) {
-      image = surface
-    } else if status == .blank || status == .suspended || status == .stopped, image != nil {
+    let now = ProcessInfo.processInfo.systemUptime
+    let surface = status == .complete ? sample.imageBuffer : nil
+    if let surface { image = surface }
+    let confirmed = surface != nil || (status == .idle && image != nil)
+    let clear = status == .blank || status == .suspended || status == .stopped
+    activity.withLock {
+      $0.callbackAt = now
+      $0.frameStatus = status.diagnosticName
+      if clear { $0.videoAt = nil } else if confirmed { $0.videoAt = now }
+    }
+    if clear, image != nil {
+      onBufferCleared(
+        CaptureEvent(reason: "ScreenCaptureKit cleared the frame", activity: currentActivity))
       image = nil
       do { try encoder?.beginNewSequence() } catch { onFailure(error) }
       buffer.reset()
@@ -131,13 +164,16 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
 
   func stream(_ stream: SCStream, didStopWithError error: Error) { onFailure(error) }
 
-  func snapshot() async throws -> ReplaySnapshot {
+  func snapshot() async throws -> (ReplaySnapshot, TimeInterval, Bool) {
     try await withCheckedThrowingContinuation { continuation in
       queue.async { [self] in
         do {
-          guard streamIsLive() else { throw CaptureStalled() }
+          guard !failed, let confirmed = currentActivity.videoAt else { throw ReplayError.empty }
+          encodeLatestFrame()
           try encoder?.flush()
-          continuation.resume(returning: try buffer.snapshot())
+          let snapshot = try buffer.snapshot()
+          continuation.resume(
+            returning: (snapshot, confirmed, currentActivity.containsGap(since: snapshot.start)))
         } catch { continuation.resume(throwing: error) }
       }
     }
