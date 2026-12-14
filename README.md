@@ -38,7 +38,7 @@ Choose the crop button beside a saved replay to open **Trim & Crop**. Drag the y
 
 ![Trim editor showing five seconds selected with yellow handles on the filmstrip](assets/editor-trim.png)
 
-To keep just part of the screen, drag a rectangle on the video. Choose **Zoom to crop** to inspect the selection. **Export copy** saves a new MP4 beside the original and reveals it in Finder. The new row is labeled **Edited copy** so you can drag it into your report.
+To keep just part of the screen, drag a rectangle on the video. The editor zooms in when you release. Choose **Show full frame** to see the crop in context. **Export copy** saves a new MP4 beside the original and reveals it in Finder. The new row is labeled **Edited copy** so you can drag it into your report.
 
 <details>
 <summary>See the crop selection in dark mode</summary>
