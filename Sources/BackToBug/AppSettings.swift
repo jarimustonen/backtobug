@@ -58,6 +58,12 @@ struct AppSettings: Codable, Equatable {
     guard let data = UserDefaults.standard.data(forKey: "settings"),
       var settings = try? JSONDecoder().decode(AppSettings.self, from: data)
     else { return AppSettings() }
+    if settings.scriptControlEnabled {
+      // Launch arguments can override defaults without the user saving consent in Settings.
+      let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+      let persisted = UserDefaults.standard.persistentDomain(forName: domain)?["settings"] as? Data
+      settings.scriptControlEnabled = data == persisted
+    }
     settings.duration = min(600, max(5, settings.duration))
     if ![15, 30, 60].contains(settings.fps) { settings.fps = 30 }
     return settings
