@@ -2,14 +2,14 @@
 
 **Found a bug? Save how you got there.**
 
-Back to Bug keeps a rolling recording of your screen. Press **⌘⇧B** or click **Save replay** in the menu bar to save the last 60 seconds as an MP4. Attach it to your bug report without having to reproduce the bug again.
+Back to Bug keeps a rolling recording of your screen. Press **⌘⇧B** or use the menu bar button to save up to the last 60 seconds as an MP4. Attach it to your bug report without having to reproduce the bug again.
 
 [**Download for macOS**](https://github.com/skarpovdev/backtobug/releases/latest) · [Report a bug](https://github.com/skarpovdev/backtobug/issues) · [Contribute](#contributing)
 
 Free and open source under the [MIT license](LICENSE). Requires **macOS 14 or newer**. One universal download for Apple Silicon and Intel Macs.
 
 <p>
-  <img src="assets/menu-light.png" alt="Back to Bug menu bar panel in light mode, with a full 60-second replay buffer, Save replay button, and recent replays" width="360">
+  <img src="assets/menu-light.png" alt="Back to Bug menu bar panel in light mode, showing Save last 18 seconds, Pause &amp; clear, and thumbnails of recent replays" width="360">
   <img src="assets/menu-dark.png" alt="The same Back to Bug menu bar panel in dark mode" width="360">
 </p>
 
@@ -28,7 +28,7 @@ Older releases and local builds without a Developer ID are ad-hoc signed. If mac
 
 ## Use it while testing
 
-Let the buffer fill while you use the app you are testing. When something goes wrong, press **⌘⇧B** from any app, or open Back to Bug from the menu bar and click **Save replay**. Recording continues while the replay is saved.
+When something goes wrong, press **⌘⇧B** from any app, or open Back to Bug from the menu bar and click **Save last … seconds**. You can save as soon as the buffer contains video. Recording continues while the replay is saved.
 
 Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to play it, use its folder button to reveal it in Finder, or choose **Open folder** to see all saved videos.
 
