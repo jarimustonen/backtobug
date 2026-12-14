@@ -30,14 +30,20 @@ Older releases and local builds without a Developer ID are ad-hoc signed. If mac
 
 When something goes wrong, press **⌘⇧B** from any app, or open Back to Bug from the menu bar and click **Save last … seconds**. You can save as soon as the buffer contains video. Recording continues while the replay is saved.
 
-Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to play it, use its folder button to reveal it in Finder, or choose **Open folder** to see all saved videos.
+Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to play it, drag it into an issue or chat to attach the MP4, or use its folder button to reveal it in Finder.
+
+Choose the crop button beside a replay to open **Trim & Crop**. Drag the yellow handles to trim and draw a rectangle on the video to crop. Choose **Export copy** to save a new MP4 beside the original and reveal it in Finder. The new row is labeled **Edited copy** so you can drag the right file into your report.
+
+Shift-drag the filmstrip to select a range. Press **L** to toggle looping, **⌘Z** to undo an edit, **⌘C** to copy the paused frame with the crop applied, or **⇧⌘C** to copy the edited clip’s path.
+
+Thanks to Raine Virta ([@raine](https://github.com/raine)) for building and sharing the [original replay editor](https://github.com/raine/backtobug/commit/60f0f180fc558bf466a5deb9fe49a9d4f98c0e0b).
 
 Open **Settings** at the bottom of the panel to change:
 
 | Setting | Options |
 | --- | --- |
 | Replay length | 5 seconds to 10 minutes; 60 seconds by default |
-| Display | One selected display at a time |
+| Display | Follow the main display or record a specific monitor |
 | Quality | Efficient, Balanced, or Extra sharp; up to 1920, 2560, or 3840 px on the longest side |
 | Frame rate | 15, 30, or 60 fps |
 | Pointer | Show the cursor and highlight clicks; click highlighting requires macOS 15+ |
@@ -55,6 +61,9 @@ Click **Save changes** to apply your settings. Pause recording from the panel wh
 - **Video only.** Replays are H.264 MP4 files without microphone or system audio.
 - **A bounded buffer.** Encoded video is capped at 512 MiB. Long durations and high quality can reduce how much history fits. The panel shows the actual available duration; a new recording also needs time to fill.
 - **A fresh buffer after interruptions.** Sleep, screen lock, display changes, and capture-setting changes can clear or restart the buffer.
+- **Changing monitors.** When a display connects or disconnects, active capture waits for macOS to finish updating the display list. **Main display** follows the current main screen. If a specific monitor is selected, capture waits for it to return. You can choose a different display in Settings or press Pause to cancel automatic recovery.
+- **Interrupted connection.** If Back to Bug loses its connection to the macOS capture service, it clears the buffer and retries after 0.5, 1, 2, 4, and 8 seconds. Press Pause to cancel. After five unsuccessful retries, recording pauses with an error. Recording for 30 seconds resets the retry limit.
+- **Stalled capture.** If macOS sends no screen callbacks for 3 seconds, the recorder clears the stale buffer and restarts capture. A second stall within 30 seconds pauses recording with an error. An unchanged desktop still counts as live when macOS sends idle callbacks.
 
 The app is currently **macOS only**.
 
@@ -86,6 +95,16 @@ open "dist/Back to Bug.app"
 
 The build produces a universal app bundle, an installable DMG, and a `.sha256` file in `dist/`. Grant Screen Recording permission to the built app to test live capture.
 
+For repeated local builds, configure an Apple Development identity and a stable bundle identifier once per checkout. Use the same identifier as your existing local build to retain its settings.
+
+```sh
+git config --local backtobug.signingIdentity 'Apple Development: Your Name (TEAMID)'
+git config --local backtobug.bundleID 'local.example.backtobug.editor'
+bash scripts/build.sh --local
+```
+
+This signs `.build/local/Back to Bug.app` for local use and skips DMG packaging. macOS may ask for Screen Recording permission again when switching signing identities.
+
 To create a signed and notarized distribution, provide your Developer ID signing identity and an existing `notarytool` Keychain profile:
 
 ```sh
@@ -107,6 +126,7 @@ ScreenCaptureKit captures the selected display. VideoToolbox encodes frames as H
 | `Sources/BackToBug` | SwiftUI/AppKit interface, screen capture, settings, and global shortcut |
 | `Sources/ReplayCore` | Video encoding, rolling buffer, and MP4 export |
 | `Tests/ReplayCoreTests` | Buffer retention, memory limits, and encode/export tests |
+| `Tests/BackToBugTests` | Display change and capture recovery tests |
 | `scripts/build.sh` | Universal app, signing, DMG, and checksums |
 | `.github/workflows/build.yml` | Tests and builds for pushes and PRs; notarized releases for version tags |
 

@@ -13,7 +13,8 @@ enum BackToBugApp {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  private var editors: [URL: ReplayWindow] = [:]
   private let model = AppModel()
   private var item: NSStatusItem!
   private let popover = NSPopover()
@@ -46,9 +47,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       self.saveIndicatorReset = reset
       DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: reset)
     }
+    model.onEdit = { [weak self] url in
+      self?.openEditor(url)
+    }
     model.prepare()
     updateStatus()
     if model.state == .permission { showPopover() }
+  }
+
+  private func openEditor(_ url: URL) {
+    popover.performClose(nil)
+    let window = editors[url] ?? ReplayWindow(url: url, model: model)
+    editors[url] = window
+    window.delegate = self
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    guard let window = notification.object as? ReplayWindow else { return }
+    window.session.close()
+    editors.removeValue(forKey: window.session.url)
   }
 
   private func updateStatus() {
@@ -67,9 +86,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       model.errorMessage.map { "Back to Bug — \($0)" }
       ?? (savedIndicator
         ? "Back to Bug — Replay saved"
-        : "Back to Bug — \(model.state == .recording ? "Recording" : "Paused")\(shortcutHint)")
+        : "Back to Bug — \(model.state.label)\(shortcutHint)")
     item.button?.setAccessibilityLabel(
-      "Back to Bug, \(model.state == .recording ? "recording" : "paused")")
+      "Back to Bug, \(model.state.label)")
   }
 
   @objc private func togglePopover() {
@@ -113,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if model.isSaving {
+    if model.isSaving || model.exporting > 0 {
       let alert = NSAlert()
       alert.messageText = "A replay is still being saved."
       alert.informativeText = "Wait for the save to finish before quitting."

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-0.1.2}"
+VERSION="${VERSION:-0.2.0}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "VERSION must be a semantic version such as 0.1.0" >&2
     exit 1
@@ -12,6 +12,15 @@ if [[ -n "${NOTARY_PROFILE:-}" && -z "${SIGNING_IDENTITY:-}" ]]; then
     exit 1
 fi
 APP="dist/Back to Bug.app"
+if [[ "${1:-}" == "--local" ]]; then
+    identity="$(git config --local --get backtobug.signingIdentity || true)"
+    bundle_id="$(git config --local --get backtobug.bundleID || true)"
+    if [[ -z "$identity" || "$identity" == "-" || -z "$bundle_id" ]]; then
+        echo "Configure backtobug.signingIdentity and backtobug.bundleID in local Git config." >&2
+        exit 1
+    fi
+    APP=".build/local/Back to Bug.app"
+fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swift build --configuration release --arch arm64 --arch x86_64
 BIN_PATH="$(swift build --configuration release --arch arm64 --arch x86_64 --show-bin-path)"
@@ -24,6 +33,16 @@ cp LICENSE "$APP/Contents/Resources/LICENSE"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER:-1}" "$APP/Contents/Info.plist"
 swift scripts/make-icon.swift .build/AppIcon.iconset
 iconutil -c icns .build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+if [[ "${1:-}" == "--local" ]]; then
+    plutil -replace CFBundleIdentifier -string "$bundle_id" "$APP/Contents/Info.plist"
+    for key in CFBundleName CFBundleDisplayName; do
+        plutil -replace "$key" -string "Back to Bug Editor" "$APP/Contents/Info.plist"
+    done
+    codesign --force --timestamp=none --sign "$identity" "$APP"
+    codesign --verify --deep --strict "$APP"
+    echo "Built $APP"
+    exit 0
+fi
 if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
     codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$APP"
 else

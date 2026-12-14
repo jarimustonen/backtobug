@@ -1,5 +1,6 @@
 import AVFoundation
 import Carbon
+import ReplayCore
 import SwiftUI
 
 private enum Theme {
@@ -42,7 +43,7 @@ struct PanelView: View {
         HStack(spacing: 5) {
           Circle().fill(model.state == .recording ? Theme.success : Color.secondary)
             .frame(width: 6, height: 6)
-          Text(stateLabel).font(.system(size: 11, weight: .medium))
+          Text(model.state.label).font(.system(size: 11, weight: .medium))
         }
         .padding(.horizontal, 9).padding(.vertical, 6)
         .background(.primary.opacity(0.05), in: Capsule())
@@ -80,19 +81,15 @@ struct PanelView: View {
         }
         Spacer(minLength: 4)
         Button(action: model.toggleRecording) {
-          if model.isBusy {
-            ProgressView().controlSize(.small).frame(width: 16, height: 16)
-          } else {
-            Text(model.state == .recording ? "Pause & clear" : "Resume")
-          }
+          Text(model.state.wantsCapture ? "Pause & clear" : "Resume")
         }
         .buttonStyle(.bordered).controlSize(.regular)
-        .disabled(model.isBusy || model.state == .permission)
+        .disabled(model.state == .permission)
         .accessibilityLabel(
-          model.state == .recording ? "Pause recording and clear the buffer" : "Resume recording"
+          model.state.wantsCapture ? "Pause recording and clear the buffer" : "Resume recording"
         )
         .help(
-          model.state == .recording
+          model.state.wantsCapture
             ? "Pause recording and clear the buffer" : "Resume recording with a fresh buffer")
       }.padding(12).card()
 
@@ -120,7 +117,18 @@ struct PanelView: View {
                     NSWorkspace.shared.open(clip.url)
                   } label: {
                     ReplayLabel(clip: clip).id(clip)
-                  }.buttonStyle(.plain).help("Play replay")
+                  }.buttonStyle(.plain)
+                    .help("Click to play or drag the MP4 to attach it")
+                    .onDrag {
+                      guard ReplayEdit.isReplayFile(clip.url) else { return NSItemProvider() }
+                      return NSItemProvider(contentsOf: clip.url) ?? NSItemProvider()
+                    }
+                  Button {
+                    model.onEdit?(clip.url)
+                  } label: {
+                    Image(systemName: "crop").frame(width: 28, height: 30)
+                  }.buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .accessibilityLabel("Trim and crop replay").help("Trim & Crop…")
                   Button {
                     NSWorkspace.shared.activateFileViewerSelecting([clip.url])
                   } label: {
@@ -142,7 +150,7 @@ struct PanelView: View {
           Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity)
         }.disabled(model.isBusy)
         Text(
-          "v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.2")"
+          "v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0")"
         )
         .font(.system(size: 10)).foregroundStyle(.secondary)
         Button {
@@ -163,7 +171,7 @@ struct PanelView: View {
           model.state == .recording
             ? (model.bufferedSeconds >= Double(model.settings.duration) - 0.1
               ? "Ready" : "Filling…")
-            : model.state == .starting ? "Starting…" : "Paused"
+            : model.state.label
         )
         .font(.system(size: 11)).foregroundStyle(.secondary)
       }
@@ -224,22 +232,13 @@ struct PanelView: View {
       .font(.system(size: 12)).foregroundStyle(.secondary)
       .fixedSize(horizontal: false, vertical: true)
       Button {
-        Task { await model.start() }
+        Task { await model.start(requestAccess: true) }
       } label: {
         Text("Enable screen recording").frame(maxWidth: .infinity, minHeight: 24)
       }.buttonStyle(.borderedProminent).controlSize(.large)
       Button("Open System Settings", action: model.openPermissions)
         .font(.system(size: 11)).buttonStyle(.borderless).foregroundStyle(Theme.link)
     }.padding(16).card()
-  }
-
-  private var stateLabel: String {
-    switch model.state {
-    case .permission: return "Set up"
-    case .paused: return "Paused"
-    case .starting: return "Starting"
-    case .recording: return "Recording"
-    }
   }
 
   private func clock(_ value: Double) -> String {
@@ -276,14 +275,20 @@ private struct ReplayLabel: View {
           format: .dateTime.month(.abbreviated).day().hour().minute().second()
         )
         .font(.system(size: 12, weight: .medium)).lineLimit(1)
-        Text([durationLabel, fileSize].compactMap { $0 }.joined(separator: " · "))
-          .font(.system(size: 11)).foregroundStyle(.secondary)
+        Text(
+          [
+            clip.url.deletingPathExtension().lastPathComponent.contains(" edited ")
+              ? "Edited copy" : nil,
+            durationLabel, fileSize,
+          ].compactMap { $0 }.joined(separator: " · ")
+        )
+        .font(.system(size: 11)).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
     }
     .contentShape(Rectangle())
     .task {
-      let asset = AVURLAsset(url: clip.url)
+      guard let asset = try? ReplayEdit.localAsset(for: clip.url) else { return }
       guard let duration = try? await asset.load(.duration), duration.isNumeric, duration > .zero
       else { return }
       durationLabel = replayLengthLabel(duration.seconds, width: .abbreviated)
