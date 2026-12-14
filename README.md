@@ -53,12 +53,10 @@ Click **Save changes** to apply your settings. Pause recording from the panel wh
 
 ## Control it from a script or an agent
 
-Script control is available on `main`. If you installed v0.2.0, [build from source](#build-from-source) to use it. Quit any other running copy, open the app you just built, turn on **Settings → Allow script control**, and click **Save changes**.
-
-Run these commands from the repository directory. If you moved the new app into Applications, use `/Applications/Back to Bug.app/Contents/MacOS/BackToBug` instead.
+Script control is available in **v0.3.0 and later**. Open Back to Bug, turn on **Settings → Allow script control**, and click **Save changes**. Leave the app running while you use the CLI.
 
 ```sh
-BTB="./dist/Back to Bug.app/Contents/MacOS/BackToBug"
+BTB="/Applications/Back to Bug.app/Contents/MacOS/BackToBug"
 "$BTB" status   # for example "recording, 42 s buffered"
 "$BTB" start    # start or resume recording
 # Reproduce the bug. Run save once status shows buffered video.
@@ -132,7 +130,9 @@ bash scripts/build.sh
 
 Without those values, the script creates an ad-hoc signed local build.
 
-Tagged GitHub releases require the Actions secrets `APPLE_CERTIFICATE_BASE64` (a Base64-encoded Developer ID PKCS12 file), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`, plus the repository variables `APPLE_TEAM_ID` and `APPLE_SIGNING_IDENTITY`. Branch and pull request builds use ad-hoc signing. A tagged release is published only after notarization and Gatekeeper verification succeed.
+To publish from GitHub, open [Actions → Build macOS app](https://github.com/skarpovdev/backtobug/actions/workflows/build.yml), click **Run workflow**, select `main`, and enter a new version such as `0.3.1`. The workflow tests the app, signs and notarizes the DMG, and publishes it with its checksum. Leave the version blank for a build only. Pushing a version tag such as `v0.3.1` also triggers a release.
+
+GitHub releases require the Actions secrets `APPLE_CERTIFICATE_BASE64` (a Base64-encoded Developer ID PKCS12 file), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`, plus the repository variables `APPLE_TEAM_ID` and `APPLE_SIGNING_IDENTITY`. Branch and pull request builds use ad-hoc signing. A tagged release is published only after notarization and Gatekeeper verification succeed.
 
 ### How it works
 
@@ -145,7 +145,7 @@ ScreenCaptureKit captures the selected display. VideoToolbox encodes frames as H
 | `Tests/ReplayCoreTests` | Buffer retention, memory limits, and encode/export tests |
 | `Tests/BackToBugTests` | Capture recovery, replay editing, and script control tests |
 | `scripts/build.sh` | Universal app, signing, DMG, and checksums |
-| `.github/workflows/build.yml` | Tests and builds for pushes and PRs; notarized releases for version tags |
+| `.github/workflows/build.yml` | Tests and builds for pushes and PRs; manual releases from main and releases for version tags |
 
 ## Contributing
 
