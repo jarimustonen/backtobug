@@ -140,7 +140,6 @@ When [reporting a bug](https://github.com/skarpovdev/backtobug/issues/new), incl
 
 ## Contributors
 
-- [Sergey Karpov (@skarpovdev)](https://github.com/skarpovdev) created and maintains Back to Bug.
 - Thanks to [Raine Virta (@raine)](https://github.com/raine) for building and sharing the [original replay editor](https://github.com/raine/backtobug/commit/60f0f180fc558bf466a5deb9fe49a9d4f98c0e0b) and fixing capture recovery after display changes.
 - Thanks to [Jari Mustonen (@jarimustonen)](https://github.com/jarimustonen) for proposing scriptable replay capture and sharing a [prototype in issue #4](https://github.com/skarpovdev/backtobug/issues/4).
 
