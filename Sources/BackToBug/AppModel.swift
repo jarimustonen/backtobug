@@ -13,11 +13,19 @@ struct DisplayChoice: Identifiable {
   let name: String
 }
 
-struct SavedClip: Identifiable {
+struct SavedClip: Identifiable, Hashable {
   let url: URL
   let date: Date
   let bytes: Int
   var id: URL { url }
+}
+
+func replayLengthLabel(_ seconds: Double, width: Duration.UnitsFormatStyle.UnitWidth = .wide)
+  -> String
+{
+  let duration = Duration.seconds(max(1, Int(seconds)))
+  let label = duration.formatted(.units(allowed: [.seconds], width: width))
+  return seconds < 1 ? "<\(label)" : label
 }
 
 @MainActor
@@ -51,7 +59,8 @@ final class AppModel: ObservableObject {
 
   func prepare() {
     shortcut.action = { [weak self] in self?.saveReplay() }
-    registerShortcut()
+    shortcutAvailable = shortcut.register(
+      key: settings.shortcutKey, modifiers: settings.shortcutModifiers)
     state = CGPreflightScreenCaptureAccess() ? .paused : .permission
     timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       Task { @MainActor in
@@ -196,14 +205,22 @@ final class AppModel: ObservableObject {
           let url = folder.appendingPathComponent(name)
           try await ReplayExporter.save(snapshot, to: url)
         }.value
-        savedMessage = "Saved \(Int(snapshot.duration.rounded())) seconds"
+        savedMessage = "Saved \(replayLengthLabel(snapshot.duration))"
         await refreshClips()
         onSave?()
       } catch { errorMessage = error.localizedDescription }
     }
   }
 
-  func apply(_ value: AppSettings) async {
+  func apply(_ value: AppSettings) async -> Bool {
+    let shortcutChanged =
+      value.shortcutKey != settings.shortcutKey
+      || value.shortcutModifiers != settings.shortcutModifiers
+    if shortcutChanged || !shortcutAvailable {
+      let registered = shortcut.register(key: value.shortcutKey, modifiers: value.shortcutModifiers)
+      if shortcutChanged && !registered { return false }
+      shortcutAvailable = registered
+    }
     let wasRecording = state == .recording
     let requiresRestart =
       settings.duration != value.duration || settings.displayID != value.displayID
@@ -211,17 +228,12 @@ final class AppModel: ObservableObject {
       || settings.showsCursor != value.showsCursor || settings.showsClicks != value.showsClicks
     settings = value
     settings.persist()
-    registerShortcut()
     if requiresRestart && wasRecording {
       await stop()
       await start()
     }
     await refreshClips()
-  }
-
-  func registerShortcut() {
-    shortcutAvailable = shortcut.register(
-      key: settings.shortcutKey, modifiers: settings.shortcutModifiers)
+    return true
   }
 
   func setLoginEnabled(_ enabled: Bool) {

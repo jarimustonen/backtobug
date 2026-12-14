@@ -1,3 +1,4 @@
+import AVFoundation
 import Carbon
 import SwiftUI
 
@@ -82,13 +83,14 @@ struct PanelView: View {
           if model.isBusy {
             ProgressView().controlSize(.small).frame(width: 16, height: 16)
           } else {
-            Image(systemName: model.state == .recording ? "pause.fill" : "play.fill")
-              .frame(width: 16, height: 16)
+            Text(model.state == .recording ? "Pause & clear" : "Resume")
           }
         }
         .buttonStyle(.bordered).controlSize(.regular)
         .disabled(model.isBusy || model.state == .permission)
-        .accessibilityLabel(model.state == .recording ? "Pause recording" : "Resume recording")
+        .accessibilityLabel(
+          model.state == .recording ? "Pause recording and clear the buffer" : "Resume recording"
+        )
         .help(
           model.state == .recording
             ? "Pause recording and clear the buffer" : "Resume recording with a fresh buffer")
@@ -117,27 +119,7 @@ struct PanelView: View {
                   Button {
                     NSWorkspace.shared.open(clip.url)
                   } label: {
-                    HStack(spacing: 10) {
-                      Image(systemName: "play.fill").font(.system(size: 13))
-                        .foregroundStyle(Theme.link)
-                        .frame(width: 36, height: 36)
-                        .background(
-                          Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8)
-                        )
-                        .accessibilityHidden(true)
-                      VStack(alignment: .leading, spacing: 4) {
-                        Text(
-                          clip.date,
-                          format: .dateTime.month(.abbreviated).day().hour().minute().second()
-                        )
-                        .font(.system(size: 12, weight: .medium)).lineLimit(1)
-                        Text(
-                          "MP4 · \(ByteCountFormatter.string(fromByteCount: Int64(clip.bytes), countStyle: .file))"
-                        )
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                      }
-                      Spacer(minLength: 0)
-                    }.contentShape(Rectangle())
+                    ReplayLabel(clip: clip).id(clip)
                   }.buttonStyle(.plain).help("Play replay")
                   Button {
                     NSWorkspace.shared.activateFileViewerSelecting([clip.url])
@@ -206,12 +188,14 @@ struct PanelView: View {
           } else {
             Image(systemName: model.savedMessage == nil ? "square.and.arrow.down" : "checkmark")
           }
-          Text(model.isSaving ? "Saving replay…" : model.savedMessage ?? "Save replay")
+          Text(saveButtonTitle)
             .fontWeight(.semibold)
           Spacer()
-          Text(model.settings.shortcutLabel).font(.system(size: 11, weight: .medium))
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+          if model.shortcutAvailable {
+            Text(model.settings.shortcutLabel).font(.system(size: 11, weight: .medium))
+              .padding(.horizontal, 6).padding(.vertical, 3)
+              .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 4))
+          }
         }.font(.system(size: 13)).frame(maxWidth: .infinity, minHeight: 26)
       }
       .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.canSave)
@@ -221,6 +205,13 @@ struct PanelView: View {
           .font(.system(size: 11)).foregroundStyle(.orange)
       }
     }.padding(16).card()
+  }
+
+  private var saveButtonTitle: String {
+    if model.isSaving { return "Saving replay…" }
+    if let message = model.savedMessage { return message }
+    guard model.canSave else { return "Save replay" }
+    return "Save last \(replayLengthLabel(model.bufferedSeconds))"
   }
 
   private var permissionCard: some View {
@@ -257,6 +248,54 @@ struct PanelView: View {
   }
 }
 
+private struct ReplayLabel: View {
+  let clip: SavedClip
+  @State private var durationLabel: String?
+  @State private var thumbnail: CGImage?
+
+  private var fileSize: String {
+    ByteCountFormatter.string(fromByteCount: Int64(clip.bytes), countStyle: .file)
+  }
+
+  var body: some View {
+    HStack(spacing: 10) {
+      ZStack {
+        if let thumbnail {
+          Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
+        } else {
+          Image(systemName: "play.fill").font(.system(size: 13)).foregroundStyle(Theme.link)
+        }
+      }
+      .frame(width: 60, height: 36)
+      .background(Theme.accent.opacity(0.08))
+      .clipShape(RoundedRectangle(cornerRadius: 6))
+      .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(
+          clip.date,
+          format: .dateTime.month(.abbreviated).day().hour().minute().second()
+        )
+        .font(.system(size: 12, weight: .medium)).lineLimit(1)
+        Text([durationLabel, fileSize].compactMap { $0 }.joined(separator: " · "))
+          .font(.system(size: 11)).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
+    }
+    .contentShape(Rectangle())
+    .task {
+      let asset = AVURLAsset(url: clip.url)
+      guard let duration = try? await asset.load(.duration), duration.isNumeric, duration > .zero
+      else { return }
+      durationLabel = replayLengthLabel(duration.seconds, width: .abbreviated)
+      let generator = AVAssetImageGenerator(asset: asset)
+      generator.maximumSize = CGSize(width: 160, height: 96)
+      generator.appliesPreferredTrackTransform = true
+      thumbnail = try? await generator.image(at: CMTimeMultiplyByFloat64(duration, multiplier: 0.9))
+        .image
+    }
+  }
+}
+
 private func sectionLabel(_ text: String) -> some View {
   Text(text).font(.system(size: 10, weight: .semibold)).tracking(0.8).foregroundStyle(.secondary)
 }
@@ -273,6 +312,8 @@ struct SettingsView: View {
   let close: () -> Void
   @State private var draft: AppSettings
   @State private var draftLoginEnabled: Bool
+  @State private var shortcutRejected = false
+  @State private var scrollTarget: String?
   @State private var recordingShortcut = false
   @State private var shortcutMonitor: Any?
   @State private var applying = false
@@ -354,6 +395,10 @@ struct SettingsView: View {
                 )
                 .help("Use Command or Control with a key. Escape cancels.")
             }
+            if shortcutRejected {
+              Text("Shortcut unavailable. Choose another combination.")
+                .font(.system(size: 11)).foregroundStyle(.red)
+            }
             Text("Use ⌘ or ⌃ with a key. Esc cancels.")
               .font(.system(size: 11)).foregroundStyle(.secondary)
             Divider()
@@ -364,7 +409,7 @@ struct SettingsView: View {
               .lineLimit(1).truncationMode(.middle)
             Text(draft.folderPath).font(.system(size: 11)).foregroundStyle(.secondary)
               .lineLimit(2).truncationMode(.middle).help(draft.folderPath)
-          }.padding(14).card()
+          }.padding(14).card().id("shortcut")
 
           VStack(alignment: .leading, spacing: 14) {
             sectionLabel("GENERAL")
@@ -380,7 +425,9 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
         }.font(.system(size: 12)).toggleStyle(.switch).controlSize(.small)
           .padding(1).disabled(applying)
+          .scrollTargetLayout()
       }.scrollIndicators(.automatic)
+        .scrollPosition(id: $scrollTarget, anchor: .top)
       Divider()
       HStack {
         Button("Cancel", action: close).buttonStyle(.bordered).disabled(applying)
@@ -390,7 +437,12 @@ struct SettingsView: View {
           stopShortcutRecording()
           applying = true
           Task {
-            await model.apply(draft)
+            guard await model.apply(draft) else {
+              applying = false
+              shortcutRejected = true
+              scrollTarget = "shortcut"
+              return
+            }
             if draftLoginEnabled != model.loginEnabled {
               model.setLoginEnabled(draftLoginEnabled)
             }
@@ -451,6 +503,7 @@ struct SettingsView: View {
       if flags.contains(.control) { modifiers |= UInt32(controlKey) }
       if flags.contains(.option) { modifiers |= UInt32(optionKey) }
       if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+      shortcutRejected = false
       draft.shortcutKey = UInt32(event.keyCode)
       draft.shortcutModifiers = modifiers
       stopShortcutRecording()

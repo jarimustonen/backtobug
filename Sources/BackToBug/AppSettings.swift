@@ -84,10 +84,15 @@ final class Shortcut {
   }
 
   func register(key: UInt32, modifiers: UInt32) -> Bool {
-    if let hotKey { UnregisterEventHotKey(hotKey) }
-    hotKey = nil
+    var replacement: EventHotKeyRef?
     let id = EventHotKeyID(signature: 0x4254_4247, id: 1)
-    return RegisterEventHotKey(key, modifiers, id, GetApplicationEventTarget(), 0, &hotKey) == noErr
+    guard
+      RegisterEventHotKey(key, modifiers, id, GetApplicationEventTarget(), 0, &replacement)
+        == noErr
+    else { return false }
+    if let hotKey { UnregisterEventHotKey(hotKey) }
+    hotKey = replacement
+    return true
   }
 
   static func keyLabel(_ code: UInt32) -> String {

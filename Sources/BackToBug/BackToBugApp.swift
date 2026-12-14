@@ -62,11 +62,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Back to Bug")
     image?.isTemplate = true
     item.button?.image = image
+    let shortcutHint = model.shortcutAvailable ? " — \(model.settings.shortcutLabel) to save" : ""
     item.button?.toolTip =
       model.errorMessage.map { "Back to Bug — \($0)" }
       ?? (savedIndicator
         ? "Back to Bug — Replay saved"
-        : "Back to Bug — \(model.state == .recording ? "Recording" : "Paused") — \(model.settings.shortcutLabel) to save")
+        : "Back to Bug — \(model.state == .recording ? "Recording" : "Paused")\(shortcutHint)")
     item.button?.setAccessibilityLabel(
       "Back to Bug, \(model.state == .recording ? "recording" : "paused")")
   }
