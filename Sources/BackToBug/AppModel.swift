@@ -357,7 +357,7 @@ final class AppModel: ObservableObject {
       savedMessage = "Saved \(replayLengthLabel(snapshot.duration))"
       await refreshClips()
       onSave?()
-      return report(.save, path: url.path, seconds: Int(snapshot.duration.rounded()))
+      return report(.save, path: url.path, seconds: snapshot.duration)
     } catch {
       errorMessage = error.localizedDescription
       return report(.save, error: error.localizedDescription)
@@ -365,7 +365,7 @@ final class AppModel: ObservableObject {
   }
 
   private func report(
-    _ command: RemoteCommand, path: String? = nil, seconds: Int? = nil, error: String? = nil
+    _ command: RemoteCommand, path: String? = nil, seconds: Double? = nil, error: String? = nil
   ) -> ControlReport {
     ControlReport(
       command: command, status: error == nil ? "ok" : "error",
@@ -382,6 +382,7 @@ final class AppModel: ObservableObject {
     case .save: return await saveBufferedReplay()
     case .status: break
     case .start:
+      if state.wantsCapture { break }
       let session = CGSessionCopyCurrentDictionary() as? [String: Any]
       guard session?[kCGSessionOnConsoleKey as String] as? Bool == true,
         session?["CGSSessionScreenIsLocked"] as? Bool != true,
@@ -390,12 +391,13 @@ final class AppModel: ObservableObject {
         return report(
           command, error: "Unlock this Mac and wake its display before starting recording.")
       }
-      if !state.wantsCapture { await start() }
-      guard state == .recording else {
+      await start()
+      guard state.wantsCapture else {
         return report(command, error: errorMessage ?? "Recording is \(state.label.lowercased()).")
       }
     case .pause:
       resumeAfterSleep = false
+      if state == .permission { break }
       await stop()
       guard state == .paused else {
         return report(command, error: "Recording state changed during pause.")

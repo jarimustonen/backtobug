@@ -11,7 +11,7 @@ struct ControlReport: Codable {
   var state: String?
   var bufferedSeconds: Double?
   var path: String?
-  var seconds: Int?
+  var seconds: Double?
   var error: String?
   var date = Date()
 
@@ -115,12 +115,12 @@ enum CommandLineClient {
     --json prints the full report instead of one line.
 
     Exit codes: 0 done, 2 usage, 3 app not running, 4 refused or failed, 5 timed out.
-
     """
 
   static func handles(_ arguments: [String]) -> Bool {
     guard let first = arguments.first else { return false }
-    return !first.hasPrefix("-") || first.hasPrefix("--") || first == "-h"
+    return first != "-settings" && !first.hasPrefix("-psn_")
+      && !first.hasPrefix("-NS") && !first.hasPrefix("-Apple")
   }
 
   static func run(_ arguments: [String]) -> Int32 {

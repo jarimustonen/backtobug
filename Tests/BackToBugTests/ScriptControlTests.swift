@@ -49,6 +49,17 @@ final class ScriptControlTests: XCTestCase {
   }
 
   @MainActor
+  func testScriptPausePreservesMissingPermission() async {
+    var settings = AppSettings()
+    settings.scriptControlEnabled = true
+    let model = AppModel(settings: settings, hasAccess: { false })
+    await model.start()
+    let reply = await model.handle(.pause)
+    XCTAssertEqual(reply.status, "ok")
+    XCTAssertEqual(reply.state, "permission")
+  }
+
+  @MainActor
   func testStatusGetsItsOwnReplyWhileSaveIsInFlight() async throws {
     let socket = try XCTUnwrap(ControlSocket(pid: getpid()))
     let ready = expectation(description: "Listening")

@@ -63,7 +63,7 @@ BTB="/Applications/Back to Bug.app/Contents/MacOS/BackToBug"
 "$BTB" pause    # pause recording (this clears the buffer)
 ```
 
-The CLI sends each command over a Unix socket in your account’s private temporary directory. Each caller gets its own reply. Use `--json` for the command, status, recorder state, buffered seconds and, on a successful save, the MP4 path and clip length. Over SSH, use the same account as the running menu-bar app.
+The CLI sends each command over a Unix socket in your account’s private temporary directory. Each caller gets its own reply. Use `--json` for the command, status, recorder state, buffered seconds and, on a successful save, the MP4 path and clip length. A successful `start` reports the current state, including `waitingForDisplay` or `reconnecting` while recovery is pending. Over SSH, use the same account as the running menu-bar app.
 
 `--timeout SECONDS` sets how long the client waits (default 30, maximum 86400). A save already in progress may finish after the client exits. Exit codes are 0 for success, 2 for invalid arguments, 3 if the app is closed, 4 for a refused or failed command, and 5 if the app does not reply in time.
 
