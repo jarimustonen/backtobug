@@ -1,4 +1,6 @@
 import AVFoundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Back to Bug records upright, square-pixel video. Crop coordinates start at the top left.
 public struct ReplayEdit {
@@ -72,6 +74,13 @@ public struct ReplayEdit {
     end = min(duration, max(time, start + frame))
   }
 
+  public mutating func selectRange(from anchor: Double, to cursor: Double) {
+    let lower = (min(anchor, cursor) / frame).rounded() * frame
+    let upper = (max(anchor, cursor) / frame).rounded() * frame
+    start = min(duration - frame, max(0, lower))
+    trimEnd(to: upper)
+  }
+
   /// Round inward so neighboring pixels stay outside the encoded frame.
   public var pixels: CGRect {
     let bounds = crop.standardized.intersection(CGRect(origin: .zero, size: size))
@@ -81,6 +90,24 @@ public struct ReplayEdit {
     return CGRect(
       x: x, y: y, width: max(0, floor((bounds.maxX - x) / 2) * 2),
       height: max(0, floor((bounds.maxY - y) / 2) * 2))
+  }
+
+  public func framePNG(at seconds: Double) async throws -> Data {
+    let generator = AVAssetImageGenerator(asset: asset)
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    let time = CMTime(seconds: min(max(0, seconds), duration - frame), preferredTimescale: 60000)
+    let image = try await generator.image(at: time).image
+    let data = NSMutableData()
+    guard let cropped = image.cropping(to: pixels),
+      let destination = CGImageDestinationCreateWithData(
+        data, UTType.png.identifier as CFString, 1, nil)
+    else { throw ReplayError.export("Couldn’t crop the current frame.") }
+    CGImageDestinationAddImage(destination, cropped, nil)
+    guard CGImageDestinationFinalize(destination) else {
+      throw ReplayError.export("Couldn’t encode the current frame as PNG.")
+    }
+    return data as Data
   }
 
   public func export() async throws -> URL {

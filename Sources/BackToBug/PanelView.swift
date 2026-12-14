@@ -43,7 +43,7 @@ struct PanelView: View {
         HStack(spacing: 5) {
           Circle().fill(model.state == .recording ? Theme.success : Color.secondary)
             .frame(width: 6, height: 6)
-          Text(stateLabel).font(.system(size: 11, weight: .medium))
+          Text(model.state.label).font(.system(size: 11, weight: .medium))
         }
         .padding(.horizontal, 9).padding(.vertical, 6)
         .background(.primary.opacity(0.05), in: Capsule())
@@ -84,16 +84,16 @@ struct PanelView: View {
           if model.isBusy {
             ProgressView().controlSize(.small).frame(width: 16, height: 16)
           } else {
-            Text(model.state == .recording ? "Pause & clear" : "Resume")
+            Text(model.state.wantsCapture ? "Pause & clear" : "Resume")
           }
         }
         .buttonStyle(.bordered).controlSize(.regular)
         .disabled(model.isBusy || model.state == .permission)
         .accessibilityLabel(
-          model.state == .recording ? "Pause recording and clear the buffer" : "Resume recording"
+          model.state.wantsCapture ? "Pause recording and clear the buffer" : "Resume recording"
         )
         .help(
-          model.state == .recording
+          model.state.wantsCapture
             ? "Pause recording and clear the buffer" : "Resume recording with a fresh buffer")
       }.padding(12).card()
 
@@ -154,7 +154,7 @@ struct PanelView: View {
           Label("Settings", systemImage: "gearshape").frame(maxWidth: .infinity)
         }.disabled(model.isBusy)
         Text(
-          "v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.2")"
+          "v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0")"
         )
         .font(.system(size: 10)).foregroundStyle(.secondary)
         Button {
@@ -175,7 +175,7 @@ struct PanelView: View {
           model.state == .recording
             ? (model.bufferedSeconds >= Double(model.settings.duration) - 0.1
               ? "Ready" : "Filling…")
-            : model.state == .starting ? "Starting…" : "Paused"
+            : model.state.label
         )
         .font(.system(size: 11)).foregroundStyle(.secondary)
       }
@@ -243,15 +243,6 @@ struct PanelView: View {
       Button("Open System Settings", action: model.openPermissions)
         .font(.system(size: 11)).buttonStyle(.borderless).foregroundStyle(Theme.link)
     }.padding(16).card()
-  }
-
-  private var stateLabel: String {
-    switch model.state {
-    case .permission: return "Set up"
-    case .paused: return "Paused"
-    case .starting: return "Starting"
-    case .recording: return "Recording"
-    }
   }
 
   private func clock(_ value: Double) -> String {

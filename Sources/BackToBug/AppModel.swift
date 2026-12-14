@@ -5,7 +5,40 @@ import ScreenCaptureKit
 import ServiceManagement
 
 enum RecorderState {
-  case permission, paused, starting, recording
+  case permission, paused, starting, waitingForDisplay, reconnecting, recording
+
+  var wantsCapture: Bool {
+    self == .recording || self == .starting || self == .waitingForDisplay || self == .reconnecting
+  }
+
+  var label: String {
+    switch self {
+    case .permission: return "Set up"
+    case .paused: return "Paused"
+    case .starting: return "Starting"
+    case .waitingForDisplay: return "Waiting for display"
+    case .reconnecting: return "Reconnecting"
+    case .recording: return "Recording"
+    }
+  }
+}
+
+struct CaptureRetries {
+  static let delays: ArraySlice<Int> = [500, 1000, 2000, 4000, 8000]
+  private var remaining = delays
+  private var recordingSince: TimeInterval?
+
+  mutating func recordingStarted(now: TimeInterval) {
+    recordingSince = now
+  }
+
+  // A stream can start successfully and immediately lose its connection again.
+  mutating func recordingEnded(now: TimeInterval) {
+    if let recordingSince, now - recordingSince >= 30 { self = CaptureRetries() }
+    recordingSince = nil
+  }
+
+  mutating func nextDelay() -> Int? { remaining.popFirst() }
 }
 
 struct DisplayChoice: Identifiable {
@@ -49,21 +82,38 @@ final class AppModel: ObservableObject {
   private var clipsOperation = UUID()
   private var timer: Timer?
   private var resumeAfterSleep = false
+  private var nextRecovery: TimeInterval = 0
+  private var retry: Task<Void, Never>?
+  private var stopping: Task<Void, Never>?
+  private var displayRetries = CaptureRetries.delays
+  private var connectionRetries = CaptureRetries()
   private var observers: [NSObjectProtocol] = []
+  private let hasAccess: () -> Bool
+  private let loadContent: () async throws -> SCShareableContent
+
+  init(
+    hasAccess: @escaping () -> Bool = CGPreflightScreenCaptureAccess,
+    loadContent: @escaping () async throws -> SCShareableContent = {
+      try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    }
+  ) {
+    self.hasAccess = hasAccess
+    self.loadContent = loadContent
+  }
 
   var isBusy: Bool { state == .starting }
   var canSave: Bool { state == .recording && bufferedSeconds > 0 && !isSaving }
   var displayName: String {
     displays.first(where: {
       $0.id == (settings.displayID == 0 ? CGMainDisplayID() : settings.displayID)
-    })?.name ?? displays.first?.name ?? "Main display"
+    })?.name ?? (settings.displayID == 0 ? "Main display" : "Selected display unavailable")
   }
 
   func prepare() {
     shortcut.action = { [weak self] in self?.saveReplay() }
     shortcutAvailable = shortcut.register(
       key: settings.shortcutKey, modifiers: settings.shortcutModifiers)
-    state = CGPreflightScreenCaptureAccess() ? .paused : .permission
+    state = hasAccess() ? .paused : .permission
     timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
       Task { @MainActor in
         guard let self, let engine = self.engine else { return }
@@ -80,7 +130,7 @@ final class AppModel: ObservableObject {
         center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
           Task { @MainActor in
             guard let self else { return }
-            if self.state == .recording || self.state == .starting {
+            if self.state.wantsCapture {
               self.resumeAfterSleep = true
               await self.stop()
             }
@@ -106,9 +156,7 @@ final class AppModel: ObservableObject {
         object: nil, queue: .main
       ) { [weak self] _ in
         Task { @MainActor in
-          guard let self, self.state == .recording else { return }
-          await self.stop()
-          await self.start()
+          await self?.displayChanged()
         }
       })
     Task {
@@ -117,15 +165,89 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func displayChanged() async {
+    guard state.wantsCapture else { return }
+    displayRetries = CaptureRetries.delays
+    await waitForDisplay()
+  }
+
+  // The stream can lose its source before AppKit reports the new display layout.
+  private func waitForDisplay() async {
+    connectionRetries.recordingEnded(now: ProcessInfo.processInfo.systemUptime)
+    guard let delay = displayRetries.popFirst() else {
+      errorMessage = "Waiting for a display to connect. Pause and resume to retry now."
+      await tearDown(operation: UUID(), state: .waitingForDisplay)
+      return
+    }
+    await scheduleRetry(after: delay, state: .waitingForDisplay)
+  }
+
+  private func scheduleRetry(after delay: Int, state: RecorderState) async {
+    let operation = UUID()
+    errorMessage = nil
+    await tearDown(operation: operation, state: state)
+    guard generation == operation else { return }
+    retry = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(delay))
+      guard !Task.isCancelled, let self, self.generation == operation else { return }
+      self.retry = nil
+      await self.start()
+    }
+  }
+
+  private func captureFailed(_ error: Error) async {
+    guard hasAccess() else {
+      await permissionDenied()
+      return
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    let nsError = error as NSError
+    if nsError.domain == SCStreamErrorDomain {
+      switch SCStreamError.Code(rawValue: nsError.code) {
+      case .noCaptureSource, .noDisplayList, .noWindowList, .failedToStart:
+        await waitForDisplay()
+        return
+      case .failedApplicationConnectionInterrupted, .failedApplicationConnectionInvalid:
+        connectionRetries.recordingEnded(now: now)
+        if let delay = connectionRetries.nextDelay() {
+          await scheduleRetry(after: delay, state: .reconnecting)
+          return
+        }
+      default: break
+      }
+    }
+    if error is CaptureStalled, now >= nextRecovery {
+      nextRecovery = now + 30
+      await stop(restart: true)
+      return
+    }
+    errorMessage = error.localizedDescription
+    await tearDown(operation: UUID(), state: .paused)
+  }
+
+  private func permissionDenied() async {
+    errorMessage =
+      "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
+    await tearDown(operation: UUID(), state: .permission)
+  }
+
   func start() async {
     guard state != .starting && state != .recording else { return }
+    if !state.wantsCapture {
+      displayRetries = CaptureRetries.delays
+      connectionRetries = CaptureRetries()
+    } else if !hasAccess() {
+      await permissionDenied()
+      return
+    }
     state = .starting
     errorMessage = nil
     let operation = UUID()
     generation = operation
+    await stopping?.value
+    guard generation == operation else { return }
     do {
-      let content = try await SCShareableContent.excludingDesktopWindows(
-        true, onScreenWindowsOnly: true)
+      let content = try await loadContent()
       guard generation == operation else { return }
       displays = content.displays.map { display in
         let screen = NSScreen.screens.first {
@@ -136,17 +258,14 @@ final class AppModel: ObservableObject {
           id: display.displayID, name: screen?.localizedName ?? "Display \(display.displayID)")
       }
       let wantedID = settings.displayID == 0 ? CGMainDisplayID() : settings.displayID
-      guard
-        let display = content.displays.first(where: { $0.displayID == wantedID })
-          ?? content.displays.first
-      else {
-        throw ReplayError.export("No display is available. Connect a display and resume recording.")
+      guard let display = content.displays.first(where: { $0.displayID == wantedID }) else {
+        await waitForDisplay()
+        return
       }
       let capture = CaptureEngine(duration: settings.duration) { [weak self] error in
         Task { @MainActor in
           guard let self, self.generation == operation else { return }
-          self.errorMessage = error.localizedDescription
-          await self.stop()
+          await self.captureFailed(error)
         }
       }
       engine = capture
@@ -158,33 +277,45 @@ final class AppModel: ObservableObject {
         await capture.stop()
         return
       }
+      displayRetries = CaptureRetries.delays
+      connectionRetries.recordingStarted(now: ProcessInfo.processInfo.systemUptime)
       state = .recording
     } catch {
       guard generation == operation else { return }
-      await stop()
-      if !CGPreflightScreenCaptureAccess() {
-        state = .permission
-        errorMessage =
-          "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
-      } else {
-        errorMessage = error.localizedDescription
-      }
+      await captureFailed(error)
     }
   }
 
-  func stop() async {
-    generation = UUID()
-    let capture = engine
+  private func tearDown(operation: UUID, state nextState: RecorderState) async {
+    retry?.cancel()
+    retry = nil
+    generation = operation
+    if let capture = engine {
+      stopping = Task { await capture.stop() }
+    }
     engine = nil
-    state = .paused
+    state = nextState
     bufferedSeconds = 0
-    await capture?.stop()
+    await stopping?.value
+    if generation == operation { stopping = nil }
+  }
+
+  func stop(restart: Bool = false) async {
+    let operation = UUID()
+    await tearDown(operation: operation, state: restart ? .starting : .paused)
+    if restart && generation == operation {
+      state = .paused
+      await start()
+    }
   }
 
   func toggleRecording() {
     resumeAfterSleep = false
     Task {
-      if state == .recording { await stop() } else { await start() }
+      if state.wantsCapture {
+        errorMessage = nil
+        await stop()
+      } else { await start() }
     }
   }
 
@@ -223,7 +354,7 @@ final class AppModel: ObservableObject {
       if shortcutChanged && !registered { return false }
       shortcutAvailable = registered
     }
-    let wasRecording = state == .recording
+    let wasRecording = state.wantsCapture
     let requiresRestart =
       settings.duration != value.duration || settings.displayID != value.displayID
       || settings.quality != value.quality || settings.fps != value.fps
@@ -231,8 +362,7 @@ final class AppModel: ObservableObject {
     settings = value
     settings.persist()
     if requiresRestart && wasRecording {
-      await stop()
-      await start()
+      await stop(restart: true)
     }
     await refreshClips()
     return true
