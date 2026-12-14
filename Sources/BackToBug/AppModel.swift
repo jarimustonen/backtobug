@@ -4,7 +4,7 @@ import ReplayCore
 import ScreenCaptureKit
 import ServiceManagement
 
-enum RecorderState {
+enum RecorderState: String {
   case permission, paused, starting, waitingForDisplay, reconnecting, recording
 
   var wantsCapture: Bool {
@@ -63,7 +63,7 @@ func replayLengthLabel(_ seconds: Double, width: Duration.UnitsFormatStyle.UnitW
 
 @MainActor
 final class AppModel: ObservableObject {
-  @Published private(set) var settings = AppSettings.load()
+  @Published private(set) var settings: AppSettings
   @Published private(set) var state: RecorderState = .paused
   @Published private(set) var bufferedSeconds = 0.0
   @Published private(set) var displays: [DisplayChoice] = []
@@ -92,11 +92,13 @@ final class AppModel: ObservableObject {
   private let loadContent: () async throws -> SCShareableContent
 
   init(
+    settings: AppSettings = .load(),
     hasAccess: @escaping () -> Bool = CGPreflightScreenCaptureAccess,
     loadContent: @escaping () async throws -> SCShareableContent = {
       try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
     }
   ) {
+    self.settings = settings
     self.hasAccess = hasAccess
     self.loadContent = loadContent
   }
@@ -159,9 +161,10 @@ final class AppModel: ObservableObject {
           await self?.displayChanged()
         }
       })
+    let launchOperation = generation
     Task {
       await refreshClips()
-      if state != .permission && settings.autoStart { await start() }
+      if generation == launchOperation && state == .paused && settings.autoStart { await start() }
     }
   }
 
@@ -316,34 +319,91 @@ final class AppModel: ObservableObject {
       if state.wantsCapture {
         errorMessage = nil
         await stop()
-      } else { await start() }
+      } else {
+        await start()
+      }
     }
   }
 
-  func saveReplay() {
-    guard canSave, let capture = engine else { return }
+  func saveReplay() { Task { _ = await saveBufferedReplay() } }
+
+  private func saveBufferedReplay() async -> ControlReport {
+    guard canSave, let capture = engine else {
+      let reason =
+        isSaving
+        ? "A replay is already being saved."
+        : state != .recording
+          ? "Recording is \(state.label.lowercased())."
+          : "Nothing is buffered yet. Try again in a few seconds."
+      return report(.save, error: reason)
+    }
     isSaving = true
+    defer { isSaving = false }
     errorMessage = nil
     savedMessage = nil
     let folder = URL(fileURLWithPath: settings.folderPath, isDirectory: true)
-    Task {
-      defer { isSaving = false }
-      do {
-        let snapshot = try await capture.snapshot()
-        try await Task.detached(priority: .userInitiated) {
-          try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-          let formatter = DateFormatter()
-          formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-          let name =
-            "Back to Bug \(formatter.string(from: Date())) \(UUID().uuidString.prefix(6)).mp4"
-          let url = folder.appendingPathComponent(name)
-          try await ReplayExporter.save(snapshot, to: url)
-        }.value
-        savedMessage = "Saved \(replayLengthLabel(snapshot.duration))"
-        await refreshClips()
-        onSave?()
-      } catch { errorMessage = error.localizedDescription }
+    do {
+      let snapshot = try await capture.snapshot()
+      let url = try await Task.detached(priority: .userInitiated) {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let name =
+          "Back to Bug \(formatter.string(from: Date())) \(UUID().uuidString.prefix(6)).mp4"
+        let url = folder.appendingPathComponent(name)
+        try await ReplayExporter.save(snapshot, to: url)
+        return url
+      }.value
+      savedMessage = "Saved \(replayLengthLabel(snapshot.duration))"
+      await refreshClips()
+      onSave?()
+      return report(.save, path: url.path, seconds: snapshot.duration)
+    } catch {
+      errorMessage = error.localizedDescription
+      return report(.save, error: error.localizedDescription)
     }
+  }
+
+  private func report(
+    _ command: RemoteCommand, path: String? = nil, seconds: Double? = nil, error: String? = nil
+  ) -> ControlReport {
+    ControlReport(
+      command: command, status: error == nil ? "ok" : "error",
+      state: state.rawValue, bufferedSeconds: bufferedSeconds, path: path, seconds: seconds,
+      error: error)
+  }
+
+  func handle(_ command: RemoteCommand) async -> ControlReport {
+    guard settings.scriptControlEnabled else {
+      return ControlReport(
+        command: command, status: "error", error: "Enable Allow script control in Settings first.")
+    }
+    switch command {
+    case .save: return await saveBufferedReplay()
+    case .status: break
+    case .start:
+      if state.wantsCapture { break }
+      let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+      guard session?[kCGSessionOnConsoleKey as String] as? Bool == true,
+        session?["CGSSessionScreenIsLocked"] as? Bool != true,
+        CGDisplayIsAsleep(CGMainDisplayID()) == 0
+      else {
+        return report(
+          command, error: "Unlock this Mac and wake its display before starting recording.")
+      }
+      await start()
+      guard state.wantsCapture else {
+        return report(command, error: errorMessage ?? "Recording is \(state.label.lowercased()).")
+      }
+    case .pause:
+      resumeAfterSleep = false
+      if state == .permission { break }
+      await stop()
+      guard state == .paused else {
+        return report(command, error: "Recording state changed during pause.")
+      }
+    }
+    return report(command)
   }
 
   func apply(_ value: AppSettings) async -> Bool {

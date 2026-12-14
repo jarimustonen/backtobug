@@ -35,6 +35,11 @@ struct AppSettings: Codable, Equatable {
   var showsCursor = true
   var showsClicks = true
   var autoStart = true
+  private var allowsScriptControl: Bool?
+  var scriptControlEnabled: Bool {
+    get { allowsScriptControl == true }
+    set { allowsScriptControl = newValue }
+  }
   var shortcutKey: UInt32 = UInt32(kVK_ANSI_B)
   var shortcutModifiers: UInt32 = UInt32(cmdKey | shiftKey)
   var folderPath = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
@@ -53,6 +58,12 @@ struct AppSettings: Codable, Equatable {
     guard let data = UserDefaults.standard.data(forKey: "settings"),
       var settings = try? JSONDecoder().decode(AppSettings.self, from: data)
     else { return AppSettings() }
+    if settings.scriptControlEnabled {
+      // Launch arguments can override defaults without the user saving consent in Settings.
+      let domain = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+      let persisted = UserDefaults.standard.persistentDomain(forName: domain)?["settings"] as? Data
+      settings.scriptControlEnabled = data == persisted
+    }
     settings.duration = min(600, max(5, settings.duration))
     if ![15, 30, 60].contains(settings.fps) { settings.fps = 30 }
     return settings
