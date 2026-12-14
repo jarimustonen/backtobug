@@ -42,6 +42,8 @@ final class AppModel: ObservableObject {
   @Published var loginEnabled = SMAppService.mainApp.status == .enabled
   let shortcut = Shortcut()
   var onSave: (() -> Void)?
+  var onEdit: ((URL) -> Void)?
+  var exporting = 0
   private var engine: CaptureEngine?
   private var generation = UUID()
   private var clipsOperation = UUID()
@@ -258,7 +260,7 @@ final class AppModel: ObservableObject {
           at: folder, includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
           options: .skipsHiddenFiles)) ?? []
       return files.filter {
-        $0.pathExtension == "mp4" && $0.lastPathComponent.hasPrefix("Back to Bug ")
+        $0.lastPathComponent.hasPrefix("Back to Bug ") && ReplayEdit.isReplayFile($0)
       }
       .compactMap { url -> SavedClip? in
         guard let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey]) else {
