@@ -2,7 +2,7 @@
 
 **Found a bug? Save how you got there.**
 
-Back to Bug keeps a rolling recording of your screen. Press **⌘⇧B** or use the menu bar button to save up to the last 60 seconds as an MP4. Attach it to your bug report without having to reproduce the bug again.
+Back to Bug keeps a rolling recording of your screen. Press **⌘⇧B** or use the menu bar button to save a replay as an MP4. The default replay length is 60 seconds. In Settings you can choose anywhere from 5 seconds to 10 minutes. Trim or crop a copy, then drag it into your bug report.
 
 [**Download for macOS**](https://github.com/skarpovdev/backtobug/releases/latest) · [Report a bug](https://github.com/skarpovdev/backtobug/issues) · [Contribute](#contributing)
 
@@ -53,17 +53,20 @@ Click **Save changes** to apply your settings. Pause recording from the panel wh
 
 ## Control it from a script or an agent
 
-Turn on **Settings → Allow script control** and click **Save changes**. Programs running under your macOS account can then control the running app.
+Script control is available on `main`. If you installed v0.2.0, [build from source](#build-from-source) to use it. Quit any other running copy, open the app you just built, turn on **Settings → Allow script control**, and click **Save changes**.
+
+Run these commands from the repository directory. If you moved the new app into Applications, use `/Applications/Back to Bug.app/Contents/MacOS/BackToBug` instead.
 
 ```sh
-BTB="/Applications/Back to Bug.app/Contents/MacOS/BackToBug"
+BTB="./dist/Back to Bug.app/Contents/MacOS/BackToBug"
 "$BTB" status   # for example "recording, 42 s buffered"
 "$BTB" start    # start or resume recording
+# Reproduce the bug. Run save once status shows buffered video.
 "$BTB" save     # save a replay and print the path of the MP4
 "$BTB" pause    # pause recording (this clears the buffer)
 ```
 
-The CLI sends each command over a Unix socket in your account’s private temporary directory. Each caller gets its own reply. Use `--json` for the command, status, recorder state, buffered seconds and, on a successful save, the MP4 path and clip length. A successful `start` reports the current state, including `waitingForDisplay` or `reconnecting` while recovery is pending. Over SSH, use the same account as the running menu-bar app.
+The CLI sends each command over a Unix socket in your account’s private temporary directory. Programs running under your macOS account can send commands. Each caller gets its own reply. Use `--json` for the command, status, recorder state, buffered seconds and, on a successful save, the MP4 path and clip length. A successful `start` reports the current state, including `waitingForDisplay` or `reconnecting` while recovery is pending. Over SSH, use the same account as the running menu-bar app.
 
 `--timeout SECONDS` sets how long the client waits (default 30, maximum 86400). A save already in progress may finish after the client exits. Exit codes are 0 for success, 2 for invalid arguments, 3 if the app is closed, 4 for a refused or failed command, and 5 if the app does not reply in time.
 
@@ -137,10 +140,10 @@ ScreenCaptureKit captures the selected display. VideoToolbox encodes frames as H
 
 | Location | Responsibility |
 | --- | --- |
-| `Sources/BackToBug` | SwiftUI/AppKit interface, screen capture, settings, and global shortcut |
+| `Sources/BackToBug` | Menu bar panel, replay editor, screen capture, settings, global shortcut, and CLI |
 | `Sources/ReplayCore` | Video encoding, rolling buffer, and MP4 export |
 | `Tests/ReplayCoreTests` | Buffer retention, memory limits, and encode/export tests |
-| `Tests/BackToBugTests` | Display change and capture recovery tests |
+| `Tests/BackToBugTests` | Capture recovery, replay editing, and script control tests |
 | `scripts/build.sh` | Universal app, signing, DMG, and checksums |
 | `.github/workflows/build.yml` | Tests and builds for pushes and PRs; notarized releases for version tags |
 
@@ -148,7 +151,7 @@ ScreenCaptureKit captures the selected display. VideoToolbox encodes frames as H
 
 Have a fix or feature? [Open a pull request](https://github.com/skarpovdev/backtobug/compare) against `main` directly. Opening an issue first is optional if you’d like to discuss the idea.
 
-If you’re new to the project, [fork the repository](https://github.com/skarpovdev/backtobug/fork) and create a branch from the latest `main`. For code changes, run `swift test` and `bash scripts/build.sh`. For capture, shortcut, or UI changes, also try the built app on macOS. In your pull request, describe the change and how you checked it. A screenshot helps for visible changes.
+If you have write access, push your branch to this repository. Otherwise, push it to [your fork](https://github.com/skarpovdev/backtobug/fork). In either case, start from the latest `main`. For code changes, run `swift test` and `bash scripts/build.sh`. For capture, shortcut, or UI changes, also try the built app on macOS. In your pull request, describe the change and how you checked it. A screenshot helps for visible changes.
 
 Contributions use the project’s [MIT license](LICENSE). There is no contributor agreement to sign.
 
