@@ -38,6 +38,20 @@ final class ConnectionRecoveryTests: XCTestCase {
   }
 
   @MainActor
+  func testStatusReportsTheReasonAfterACaptureError() async {
+    var settings = AppSettings()
+    settings.scriptControlEnabled = true
+    let model = AppModel(settings: settings, hasAccess: { true }) {
+      throw SCStreamError(.failedApplicationConnectionInterrupted)
+    }
+    await model.start()
+    let status = await model.handle(.status)
+    XCTAssertEqual(status.state, "reconnecting")
+    XCTAssertEqual(status.lastCaptureEvent?.reason, "Capture error \(SCStreamErrorDomain) (-3805)")
+    await model.stop()
+  }
+
+  @MainActor
   func testPersistentConnectionFailuresPauseUntilManualResume() async {
     let model = AppModel(hasAccess: { true }) {
       throw SCStreamError(.failedApplicationConnectionInterrupted)

@@ -5,17 +5,23 @@ import XCTest
 @testable import ReplayCore
 
 final class ReplayCoreTests: XCTestCase {
-  func testCaptureRequiresCallbacksEvenWhileTheEncoderKeepsTicking() {
-    var health = CaptureHealth(now: 0)
-    for second in 1...60 {
-      XCTAssertFalse(health.isStalled(now: Double(second)))
-      health.receivedFrame(now: Double(second))
+  func testQuietCapturePreservesHistoryWithoutEncodingUnconfirmedTime() throws {
+    var timeline = CaptureTimeline()
+    let buffer = ReplayBuffer(duration: 60)
+    func tick(_ confirmation: Double) throws {
+      if let time = timeline.nextFrame(confirmedAt: confirmation, frameInterval: 1.0 / 30) {
+        let index = Int((time * 30).rounded())
+        buffer.append(try sample(index: index, keyframe: index % 30 == 0))
+      }
     }
-    for tick in 1..<90 {
-      XCTAssertFalse(health.isStalled(now: 60 + Double(tick) / 30))
-    }
-    XCTAssertTrue(health.isStalled(now: 63))
-    XCTAssertTrue(health.isStalled(now: 337))
+    for i in 0..<90 { try tick(Double(i) / 30) }
+    let before = try buffer.snapshot()
+    for _ in 0..<120 { try tick(89.0 / 30) }
+    XCTAssertEqual(try buffer.snapshot().end, before.end)
+    try tick(120)
+    let resumed = try buffer.snapshot()
+    XCTAssertEqual(resumed.start, before.start)
+    XCTAssertEqual(resumed.duration - before.duration, 1.0 / 30, accuracy: 0.001)
   }
 
   func testRollingWindowKeepsItsDecodingKeyframe() throws {

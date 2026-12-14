@@ -1,8 +1,25 @@
 import AppKit
 import Network
+import ReplayCore
 
 enum RemoteCommand: String, Codable {
   case save, start, pause, status
+}
+
+struct CaptureEvent: Codable {
+  let reason: String
+  let date: Date
+  let callbackAgeSeconds: Double?
+  let lastFrameStatus: String?
+
+  init(reason: String, activity: CaptureActivity?) {
+    self.reason = reason
+    date = Date()
+    callbackAgeSeconds = activity?.callbackAt.map {
+      max(0, ProcessInfo.processInfo.systemUptime - $0)
+    }
+    lastFrameStatus = activity?.frameStatus
+  }
 }
 
 struct ControlReport: Codable {
@@ -10,6 +27,9 @@ struct ControlReport: Codable {
   let status: String
   var state: String?
   var bufferedSeconds: Double?
+  var bufferAgeSeconds: Double?
+  var containsCaptureGap: Bool?
+  var lastCaptureEvent: CaptureEvent?
   var path: String?
   var seconds: Double?
   var error: String?
@@ -173,7 +193,10 @@ enum CommandLineClient {
     } else if let path = report.path {
       print(path)
     } else if let state = report.state, let buffered = report.bufferedSeconds {
-      print("\(state), \(Int(buffered.rounded())) s buffered")
+      let age = report.bufferAgeSeconds.flatMap {
+        $0 >= CaptureTimeline.quietInterval ? ", last video \(Int($0)) s ago" : nil
+      }
+      print("\(state), \(Int(buffered.rounded())) s buffered\(age ?? "")")
     }
     return report.status == "ok" ? 0 : 4
   }

@@ -22,6 +22,7 @@ public struct ReplaySnapshot {
 }
 
 public struct BufferStatistics {
+  public let start: CMTime?
   public let duration: Double
   public let bytes: Int
 }
@@ -86,19 +87,23 @@ public final class ReplayBuffer {
     end = .zero
   }
 
+  private var visibleStart: CMTime? {
+    groups.first.map { max($0.start, end - CMTime(seconds: duration, preferredTimescale: 60_000)) }
+  }
+
   public var statistics: BufferStatistics {
     lock.lock()
     defer { lock.unlock() }
+    let start = visibleStart
     return BufferStatistics(
-      duration: min(duration, groups.first.map { CMTimeGetSeconds(end - $0.start) } ?? 0),
+      start: start, duration: start.map { CMTimeGetSeconds(end - $0) } ?? 0,
       bytes: bytes)
   }
 
   public func snapshot() throws -> ReplaySnapshot {
     lock.lock()
     defer { lock.unlock() }
-    guard let first = groups.first else { throw ReplayError.empty }
-    let start = max(first.start, end - CMTime(seconds: duration, preferredTimescale: 60_000))
+    guard let start = visibleStart else { throw ReplayError.empty }
     return ReplaySnapshot(samples: groups.flatMap(\.samples), start: start, end: end)
   }
 }

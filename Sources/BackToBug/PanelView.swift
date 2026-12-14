@@ -162,18 +162,21 @@ struct PanelView: View {
     }.padding(20)
   }
 
+  private var bufferStatus: String {
+    guard model.state == .recording else { return model.state.label }
+    if let age = model.quietSeconds {
+      return model.bufferedSeconds > 0 ? "Last video \(age)s ago" : "Waiting for video…"
+    }
+    if model.bufferContainsGap { return "Gap omitted" }
+    return model.bufferedSeconds >= Double(model.settings.duration) - 0.1 ? "Ready" : "Filling…"
+  }
+
   private var bufferCard: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         sectionLabel("REPLAY BUFFER")
         Spacer()
-        Text(
-          model.state == .recording
-            ? (model.bufferedSeconds >= Double(model.settings.duration) - 0.1
-              ? "Ready" : "Filling…")
-            : model.state.label
-        )
-        .font(.system(size: 11)).foregroundStyle(.secondary)
+        Text(bufferStatus).font(.system(size: 11)).foregroundStyle(.secondary)
       }
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Text(clock(model.bufferedSeconds))
@@ -219,6 +222,7 @@ struct PanelView: View {
     if model.isSaving { return "Saving replay…" }
     if let message = model.savedMessage { return message }
     guard model.canSave else { return "Save replay" }
+    if model.quietSeconds != nil || model.bufferContainsGap { return "Save buffered replay" }
     return "Save last \(replayLengthLabel(model.bufferedSeconds))"
   }
 

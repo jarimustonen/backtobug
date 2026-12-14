@@ -3,6 +3,7 @@ import Combine
 import ReplayCore
 import ScreenCaptureKit
 import ServiceManagement
+import os
 
 enum RecorderState: String {
   case permission, paused, starting, waitingForDisplay, reconnecting, recording
@@ -39,6 +40,27 @@ struct CaptureRetries {
   }
 
   mutating func nextDelay() -> Int? { remaining.popFirst() }
+}
+
+private struct CaptureDisplay: Equatable {
+  let id: CGDirectDisplayID
+  let width: Int
+  let height: Int
+  let pixelWidth: Int
+  let pixelHeight: Int
+  let rotation: Double
+  let mirror: CGDirectDisplayID
+
+  init?(_ id: CGDirectDisplayID) {
+    guard CGDisplayIsActive(id) != 0, let mode = CGDisplayCopyDisplayMode(id) else { return nil }
+    self.id = id
+    width = mode.width
+    height = mode.height
+    pixelWidth = mode.pixelWidth
+    pixelHeight = mode.pixelHeight
+    rotation = CGDisplayRotation(id)
+    mirror = CGDisplayMirrorsDisplay(id)
+  }
 }
 
 struct DisplayChoice: Identifiable {
@@ -82,7 +104,11 @@ final class AppModel: ObservableObject {
   private var clipsOperation = UUID()
   private var timer: Timer?
   private var resumeAfterSleep = false
-  private var nextRecovery: TimeInterval = 0
+  private var capturingDisplay: CaptureDisplay?
+  private var lastCaptureEvent: CaptureEvent?
+  @Published private(set) var quietSeconds: Int?
+  @Published private(set) var bufferContainsGap = false
+  private let captureLog = Logger(subsystem: "app.backtobug.mac", category: "capture")
   private var retry: Task<Void, Never>?
   private var stopping: Task<Void, Never>?
   private var displayRetries = CaptureRetries.delays
@@ -121,6 +147,15 @@ final class AppModel: ObservableObject {
         guard let self, let engine = self.engine else { return }
         let statistics = engine.buffer.statistics
         self.bufferedSeconds = statistics.duration
+        let now = ProcessInfo.processInfo.systemUptime
+        let activity = engine.currentActivity
+        self.bufferContainsGap = activity.containsGap(since: statistics.start)
+        let age = now - (activity.videoAt ?? activity.callbackAt ?? activity.startedAt)
+        let quiet = age >= CaptureTimeline.quietInterval ? Int(age) : nil
+        if self.quietSeconds == nil && quiet != nil {
+          self.recordCaptureEvent("Waiting for screen updates")
+        }
+        if self.quietSeconds != quiet { self.quietSeconds = quiet }
       }
     }
     let center = NSWorkspace.shared.notificationCenter
@@ -133,6 +168,7 @@ final class AppModel: ObservableObject {
           Task { @MainActor in
             guard let self else { return }
             if self.state.wantsCapture {
+              self.recordCaptureEvent(name.rawValue)
               self.resumeAfterSleep = true
               await self.stop()
             }
@@ -170,6 +206,20 @@ final class AppModel: ObservableObject {
 
   func displayChanged() async {
     guard state.wantsCapture else { return }
+    let selected = settings.displayID == 0 ? CGMainDisplayID() : settings.displayID
+    if state == .recording, let capturingDisplay, capturingDisplay == CaptureDisplay(selected) {
+      displays = NSScreen.screens.compactMap { screen in
+        guard
+          let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        else { return nil }
+        return DisplayChoice(id: id.uint32Value, name: screen.localizedName)
+      }
+      captureLog.info("Screen parameters changed; selected display unchanged")
+      return
+    }
+    recordCaptureEvent(
+      state == .recording
+        ? "Selected display changed" : "Screen parameters changed during recovery or startup")
     displayRetries = CaptureRetries.delays
     await waitForDisplay()
   }
@@ -198,13 +248,26 @@ final class AppModel: ObservableObject {
     }
   }
 
+  private func recordCaptureEvent(_ reason: String) {
+    recordCaptureEvent(CaptureEvent(reason: reason, activity: engine?.currentActivity))
+  }
+
+  private func recordCaptureEvent(_ event: CaptureEvent) {
+    lastCaptureEvent = event
+    let age = event.callbackAgeSeconds.map { String(format: "%.2f", $0) } ?? "unknown"
+    captureLog.notice(
+      "\(event.reason, privacy: .public); callback age (s): \(age, privacy: .public); frame: \(event.lastFrameStatus ?? "unknown", privacy: .public)"
+    )
+  }
+
   private func captureFailed(_ error: Error) async {
+    let nsError = error as NSError
+    recordCaptureEvent("Capture error \(nsError.domain) (\(nsError.code))")
     guard hasAccess() else {
       await permissionDenied()
       return
     }
     let now = ProcessInfo.processInfo.systemUptime
-    let nsError = error as NSError
     if nsError.domain == SCStreamErrorDomain {
       switch SCStreamError.Code(rawValue: nsError.code) {
       case .noCaptureSource, .noDisplayList, .noWindowList, .failedToStart:
@@ -218,11 +281,6 @@ final class AppModel: ObservableObject {
         }
       default: break
       }
-    }
-    if error is CaptureStalled, now >= nextRecovery {
-      nextRecovery = now + 30
-      await stop(restart: true)
-      return
     }
     errorMessage = error.localizedDescription
     await tearDown(operation: UUID(), state: .paused)
@@ -266,10 +324,20 @@ final class AppModel: ObservableObject {
       }
       let wantedID = settings.displayID == 0 ? CGMainDisplayID() : settings.displayID
       guard let display = content.displays.first(where: { $0.displayID == wantedID }) else {
+        recordCaptureEvent("Selected display unavailable")
         await waitForDisplay()
         return
       }
-      let capture = CaptureEngine(duration: settings.duration) { [weak self] error in
+      capturingDisplay = CaptureDisplay(wantedID)
+      let capture = CaptureEngine(
+        duration: settings.duration,
+        onBufferCleared: { [weak self] event in
+          Task { @MainActor in
+            guard let self, self.generation == operation else { return }
+            self.recordCaptureEvent(event)
+          }
+        }
+      ) { [weak self] error in
         Task { @MainActor in
           guard let self, self.generation == operation else { return }
           await self.captureFailed(error)
@@ -302,6 +370,9 @@ final class AppModel: ObservableObject {
       stopping = Task { await capture.stop() }
     }
     engine = nil
+    quietSeconds = nil
+    bufferContainsGap = false
+    capturingDisplay = nil
     state = nextState
     bufferedSeconds = 0
     await stopping?.value
@@ -342,13 +413,24 @@ final class AppModel: ObservableObject {
           : "Nothing is buffered yet. Try again in a few seconds."
       return report(.save, error: reason)
     }
+    guard hasAccess() else {
+      await permissionDenied()
+      return report(.save, error: "Screen recording permission is required.")
+    }
+    guard sessionIsUnlocked else {
+      recordCaptureEvent("Session locked or inactive")
+      resumeAfterSleep = true
+      await stop()
+      return report(.save, error: "The recording session is locked or inactive.")
+    }
     isSaving = true
     defer { isSaving = false }
     errorMessage = nil
     savedMessage = nil
     let folder = URL(fileURLWithPath: settings.folderPath, isDirectory: true)
     do {
-      let snapshot = try await capture.snapshot()
+      let (snapshot, confirmed, containsGap) = try await capture.snapshot()
+      let age = max(0, ProcessInfo.processInfo.systemUptime - confirmed)
       let url = try await Task.detached(priority: .userInitiated) {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let formatter = DateFormatter()
@@ -362,7 +444,8 @@ final class AppModel: ObservableObject {
       savedMessage = "Saved \(replayLengthLabel(snapshot.duration))"
       await refreshClips()
       onSave?()
-      return report(.save, path: url.path, seconds: snapshot.duration)
+      return report(
+        .save, path: url.path, seconds: snapshot.duration, age: age, containsGap: containsGap)
     } catch {
       errorMessage = error.localizedDescription
       return report(.save, error: error.localizedDescription)
@@ -370,12 +453,23 @@ final class AppModel: ObservableObject {
   }
 
   private func report(
-    _ command: RemoteCommand, path: String? = nil, seconds: Double? = nil, error: String? = nil
+    _ command: RemoteCommand, path: String? = nil, seconds: Double? = nil, age: Double? = nil,
+    containsGap: Bool? = nil, error: String? = nil
   ) -> ControlReport {
     ControlReport(
       command: command, status: error == nil ? "ok" : "error",
-      state: state.rawValue, bufferedSeconds: bufferedSeconds, path: path, seconds: seconds,
+      state: state.rawValue, bufferedSeconds: bufferedSeconds,
+      bufferAgeSeconds: age
+        ?? engine?.currentActivity.videoAt.map { max(0, ProcessInfo.processInfo.systemUptime - $0) },
+      containsCaptureGap: containsGap ?? bufferContainsGap, lastCaptureEvent: lastCaptureEvent,
+      path: path, seconds: seconds,
       error: error)
+  }
+
+  private var sessionIsUnlocked: Bool {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?[kCGSessionOnConsoleKey as String] as? Bool == true
+      && session?["CGSSessionScreenIsLocked"] as? Bool != true
   }
 
   func handle(_ command: RemoteCommand) async -> ControlReport {
@@ -388,10 +482,7 @@ final class AppModel: ObservableObject {
     case .status: break
     case .start:
       if state.wantsCapture { break }
-      let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-      guard session?[kCGSessionOnConsoleKey as String] as? Bool == true,
-        session?["CGSSessionScreenIsLocked"] as? Bool != true,
-        CGDisplayIsAsleep(CGMainDisplayID()) == 0
+      guard sessionIsUnlocked, CGDisplayIsAsleep(CGMainDisplayID()) == 0
       else {
         return report(
           command, error: "Unlock this Mac and wake its display before starting recording.")
