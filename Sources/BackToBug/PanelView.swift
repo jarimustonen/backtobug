@@ -421,6 +421,11 @@ struct SettingsView: View {
             settingsRow("Start recording when app opens") {
               Toggle("Start recording when app opens", isOn: $draft.autoStart).labelsHidden()
             }
+            settingsRow("Allow script control") {
+              Toggle("Allow script control", isOn: $draft.scriptControlEnabled).labelsHidden()
+            }
+            Text("Local programs running as you can start or pause recording and save replays.")
+              .font(.system(size: 11)).foregroundStyle(.secondary)
             settingsRow("Launch at login") {
               Toggle("Launch at login", isOn: $draftLoginEnabled).labelsHidden()
             }

@@ -35,6 +35,11 @@ struct AppSettings: Codable, Equatable {
   var showsCursor = true
   var showsClicks = true
   var autoStart = true
+  private var allowsScriptControl: Bool?
+  var scriptControlEnabled: Bool {
+    get { allowsScriptControl == true }
+    set { allowsScriptControl = newValue }
+  }
   var shortcutKey: UInt32 = UInt32(kVK_ANSI_B)
   var shortcutModifiers: UInt32 = UInt32(cmdKey | shiftKey)
   var folderPath = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]

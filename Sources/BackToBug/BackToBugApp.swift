@@ -1,10 +1,13 @@
 import AppKit
 import Combine
+import Network
 import SwiftUI
 
 @main
 enum BackToBugApp {
   @MainActor static func main() {
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    if CommandLineClient.handles(arguments) { exit(CommandLineClient.run(arguments)) }
     let application = NSApplication.shared
     let delegate = AppDelegate()
     application.delegate = delegate
@@ -21,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var subscriptions = Set<AnyCancellable>()
   private var savedIndicator = false
   private var saveIndicatorReset: DispatchWorkItem?
+
+  private let socket = ControlSocket(pid: getpid())
+  private var listener: NWListener?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
@@ -51,6 +57,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       self?.openEditor(url)
     }
     model.prepare()
+    do {
+      listener = try socket?.makeListener(handle: model.handle)
+      listener?.stateUpdateHandler = { [weak self] state in
+        if case .failed(let error) = state {
+          Task { @MainActor in
+            self?.model.errorMessage = "Script control unavailable: \(error.localizedDescription)"
+          }
+        }
+      }
+      listener?.start(queue: .main)
+    } catch { model.errorMessage = "Script control unavailable: \(error.localizedDescription)" }
     updateStatus()
     if model.state == .permission { showPopover() }
   }
@@ -141,6 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return .terminateCancel
     }
     Task {
+      listener?.cancel()
+      if let socket { unlink(socket.path) }
       await model.shutdown()
       NSApp.reply(toApplicationShouldTerminate: true)
     }

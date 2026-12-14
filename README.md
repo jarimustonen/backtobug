@@ -51,6 +51,22 @@ Open **Settings** at the bottom of the panel to change:
 
 Click **Save changes** to apply your settings. Pause recording from the panel whenever you need to; pausing clears the rolling buffer.
 
+## Control it from a script or an agent
+
+Turn on **Settings → Allow script control** and click **Save changes**. Programs running under your macOS account can then control the running app.
+
+```sh
+BTB="/Applications/Back to Bug.app/Contents/MacOS/BackToBug"
+"$BTB" status   # for example "recording, 42 s buffered"
+"$BTB" start    # start or resume recording
+"$BTB" save     # save a replay and print the path of the MP4
+"$BTB" pause    # pause recording (this clears the buffer)
+```
+
+The CLI sends each command over a Unix socket in your account’s private temporary directory. Each caller gets its own reply. Use `--json` for the command, status, recorder state, buffered seconds and, on a successful save, the MP4 path and clip length. Over SSH, use the same account as the running menu-bar app.
+
+`--timeout SECONDS` sets how long the client waits (default 30, maximum 86400). A save already in progress may finish after the client exits. Exit codes are 0 for success, 2 for invalid arguments, 3 if the app is closed, 4 for a refused or failed command, and 5 if the app does not reply in time.
+
 ## Privacy and limits
 
 - **Local processing.** No accounts, uploads, analytics, or network requests. Screen recording and video encoding happen on your Mac.
@@ -141,7 +157,7 @@ When [reporting a bug](https://github.com/skarpovdev/backtobug/issues/new), incl
 ## Contributors
 
 - Thanks to [Raine Virta (@raine)](https://github.com/raine) for building and sharing the [original replay editor](https://github.com/raine/backtobug/commit/60f0f180fc558bf466a5deb9fe49a9d4f98c0e0b) and fixing capture recovery after display changes.
-- Thanks to [Jari Mustonen (@jarimustonen)](https://github.com/jarimustonen) for proposing scriptable replay capture and sharing a [prototype in issue #4](https://github.com/skarpovdev/backtobug/issues/4).
+- Thanks to [Jari Mustonen (@jarimustonen)](https://github.com/jarimustonen) for contributing [command-line control of replay recording and saving](https://github.com/skarpovdev/backtobug/issues/4).
 
 ## License
 
