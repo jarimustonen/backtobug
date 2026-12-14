@@ -1,5 +1,6 @@
 import AVFoundation
 import Carbon
+import ReplayCore
 import SwiftUI
 
 private enum Theme {
@@ -120,7 +121,18 @@ struct PanelView: View {
                     NSWorkspace.shared.open(clip.url)
                   } label: {
                     ReplayLabel(clip: clip).id(clip)
-                  }.buttonStyle(.plain).help("Play replay")
+                  }.buttonStyle(.plain)
+                    .help("Click to play or drag the MP4 to attach it")
+                    .onDrag {
+                      guard ReplayEdit.isReplayFile(clip.url) else { return NSItemProvider() }
+                      return NSItemProvider(contentsOf: clip.url) ?? NSItemProvider()
+                    }
+                  Button {
+                    model.onEdit?(clip.url)
+                  } label: {
+                    Image(systemName: "crop").frame(width: 28, height: 30)
+                  }.buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .accessibilityLabel("Trim and crop replay").help("Trim & Crop…")
                   Button {
                     NSWorkspace.shared.activateFileViewerSelecting([clip.url])
                   } label: {
@@ -276,14 +288,20 @@ private struct ReplayLabel: View {
           format: .dateTime.month(.abbreviated).day().hour().minute().second()
         )
         .font(.system(size: 12, weight: .medium)).lineLimit(1)
-        Text([durationLabel, fileSize].compactMap { $0 }.joined(separator: " · "))
-          .font(.system(size: 11)).foregroundStyle(.secondary)
+        Text(
+          [
+            clip.url.deletingPathExtension().lastPathComponent.contains(" edited ")
+              ? "Edited copy" : nil,
+            durationLabel, fileSize,
+          ].compactMap { $0 }.joined(separator: " · ")
+        )
+        .font(.system(size: 11)).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)
     }
     .contentShape(Rectangle())
     .task {
-      let asset = AVURLAsset(url: clip.url)
+      guard let asset = try? ReplayEdit.localAsset(for: clip.url) else { return }
       guard let duration = try? await asset.load(.duration), duration.isNumeric, duration > .zero
       else { return }
       durationLabel = replayLengthLabel(duration.seconds, width: .abbreviated)

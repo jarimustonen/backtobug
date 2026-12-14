@@ -30,7 +30,11 @@ Older releases and local builds without a Developer ID are ad-hoc signed. If mac
 
 When something goes wrong, press **⌘⇧B** from any app, or open Back to Bug from the menu bar and click **Save last … seconds**. You can save as soon as the buffer contains video. Recording continues while the replay is saved.
 
-Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to play it, use its folder button to reveal it in Finder, or choose **Open folder** to see all saved videos.
+Replays go to **`~/Movies/Back to Bug`** by default. Click a recent replay to play it, drag it into an issue or chat to attach the MP4, or use its folder button to reveal it in Finder.
+
+Choose the crop button beside a replay to open **Trim & Crop**. Drag the yellow handles to trim and draw a rectangle on the video to crop. Choose **Export copy** to save a new MP4 beside the original and reveal it in Finder. The new row is labeled **Edited copy** so you can drag the right file into your report.
+
+Thanks to Raine Virta ([@raine](https://github.com/raine)) for building and sharing the [original replay editor](https://github.com/raine/backtobug/commit/60f0f180fc558bf466a5deb9fe49a9d4f98c0e0b).
 
 Open **Settings** at the bottom of the panel to change:
 
