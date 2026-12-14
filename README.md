@@ -61,6 +61,7 @@ Run these commands from the repository directory. If you moved the new app into 
 BTB="./dist/Back to Bug.app/Contents/MacOS/BackToBug"
 "$BTB" status   # for example "recording, 42 s buffered"
 "$BTB" start    # start or resume recording
+# Reproduce the bug. Run save once status shows buffered video.
 "$BTB" save     # save a replay and print the path of the MP4
 "$BTB" pause    # pause recording (this clears the buffer)
 ```
