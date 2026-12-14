@@ -60,6 +60,17 @@ final class ScriptControlTests: XCTestCase {
   }
 
   @MainActor
+  func testSaveWithoutScreenPermissionExplainsHowToGrantAccess() async throws {
+    var settings = AppSettings()
+    settings.scriptControlEnabled = true
+    let model = AppModel(settings: settings, hasAccess: { false })
+    await model.start()
+    let reply = await model.handle(.save)
+    XCTAssertEqual(reply.status, "error")
+    XCTAssertTrue(try XCTUnwrap(reply.error).contains("System Settings"))
+  }
+
+  @MainActor
   func testStatusGetsItsOwnReplyWhileSaveIsInFlight() async throws {
     let socket = try XCTUnwrap(ControlSocket(pid: getpid()))
     let ready = expectation(description: "Listening")
