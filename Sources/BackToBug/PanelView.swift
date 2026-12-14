@@ -320,6 +320,7 @@ struct SettingsView: View {
   @ObservedObject var model: AppModel
   let close: () -> Void
   @State private var draft: AppSettings
+  @State private var durationText: String
   @State private var draftLoginEnabled: Bool
   @State private var shortcutRejected = false
   @State private var scrollTarget: String?
@@ -331,10 +332,25 @@ struct SettingsView: View {
     self.model = model
     self.close = close
     _draft = State(initialValue: model.settings)
+    _durationText = State(initialValue: model.settings.duration.formatted(.number.grouping(.never)))
     _draftLoginEnabled = State(initialValue: model.loginEnabled)
   }
 
+  private var validDuration: Int? {
+    let scanner = Scanner(string: durationText)
+    guard let seconds = scanner.scanInt(), scanner.isAtEnd, (5...600).contains(seconds) else {
+      return nil
+    }
+    return seconds
+  }
+
   var body: some View {
+    let duration = validDuration
+    let presets = [15, 30, 60, 120, 300]
+    let presetSelection = Binding(
+      get: { duration },
+      set: { if let seconds = $0 { durationText = seconds.formatted(.number.grouping(.never)) } }
+    )
     VStack(alignment: .leading, spacing: 16) {
       Text("Settings").font(.system(size: 18, weight: .semibold))
       ScrollView {
@@ -342,21 +358,21 @@ struct SettingsView: View {
           VStack(alignment: .leading, spacing: 14) {
             sectionLabel("CAPTURE")
             settingsRow("Replay length") {
-              TextField("Seconds", value: $draft.duration, format: .number.grouping(.never))
+              TextField("Seconds", text: $durationText)
                 .multilineTextAlignment(.trailing).frame(width: 64).textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Replay length in seconds")
               Text("sec").foregroundStyle(.secondary)
             }
-            Picker("Replay length presets", selection: $draft.duration) {
-              ForEach([15, 30, 60, 120, 300], id: \.self) { duration in
-                Text(duration < 60 ? "\(duration)s" : "\(duration / 60)m").tag(duration)
+            Picker("Replay length presets", selection: presetSelection) {
+              ForEach(presets, id: \.self) { seconds in
+                Text(seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m").tag(Optional(seconds))
               }
-              if ![15, 30, 60, 120, 300].contains(draft.duration) {
-                Text("Custom").tag(draft.duration)
+              if !presets.contains(where: { $0 == duration }) {
+                Text("Custom").tag(duration)
               }
             }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: .infinity)
               .accessibilityLabel("Replay length presets")
-            if !(5...600).contains(draft.duration) {
+            if duration == nil {
               Text("Enter a length from 5 to 600 seconds.")
                 .font(.system(size: 11)).foregroundStyle(.red)
             }
@@ -448,6 +464,8 @@ struct SettingsView: View {
           .keyboardShortcut(.cancelAction)
         Spacer()
         Button {
+          guard let duration else { return }
+          draft.duration = duration
           stopShortcutRecording()
           applying = true
           Task {
@@ -468,7 +486,7 @@ struct SettingsView: View {
             Text(applying ? "Applying…" : "Save changes").fontWeight(.semibold)
           }
         }.buttonStyle(.borderedProminent)
-          .disabled(applying || recordingShortcut || !(5...600).contains(draft.duration))
+          .disabled(applying || recordingShortcut || duration == nil)
           .keyboardShortcut(.defaultAction)
       }.controlSize(.large)
     }

@@ -287,10 +287,12 @@ final class AppModel: ObservableObject {
   }
 
   private func permissionDenied() async {
-    errorMessage =
-      "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
+    errorMessage = Self.permissionInstructions
     await tearDown(operation: UUID(), state: .permission)
   }
+
+  private static let permissionInstructions =
+    "Allow Back to Bug in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
 
   func start(requestAccess: Bool = false) async {
     guard state != .starting && state != .recording else { return }
@@ -304,6 +306,7 @@ final class AppModel: ObservableObject {
     generation = operation
     await stopping?.value
     guard generation == operation else { return }
+    if requestAccess && !hasAccess() { PermissionSetup.begin() }
     if !requestAccess && !hasAccess() {
       await permissionDenied()
       return
@@ -352,6 +355,7 @@ final class AppModel: ObservableObject {
       displayRetries = CaptureRetries.delays
       connectionRetries.recordingStarted(now: ProcessInfo.processInfo.systemUptime)
       state = .recording
+      PermissionSetup.finish()
     } catch {
       guard generation == operation else { return }
       await captureFailed(error)
@@ -399,6 +403,7 @@ final class AppModel: ObservableObject {
   func saveReplay() { Task { _ = await saveBufferedReplay() } }
 
   private func saveBufferedReplay() async -> ControlReport {
+    guard state != .permission else { return report(.save, error: Self.permissionInstructions) }
     guard canSave, let capture = engine else {
       let reason =
         isSaving
@@ -565,6 +570,7 @@ final class AppModel: ObservableObject {
   }
 
   func openPermissions() {
+    if !hasAccess() { PermissionSetup.begin() }
     NSWorkspace.shared.open(
       URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
   }

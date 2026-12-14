@@ -69,7 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       listener?.start(queue: .main)
     } catch { model.errorMessage = "Script control unavailable: \(error.localizedDescription)" }
     updateStatus()
-    if model.state == .permission { showPopover() }
+    let returningFromSetup = PermissionSetup.consume()
+    if model.state == .permission || returningFromSetup { showPopover() }
   }
 
   private func openEditor(_ url: URL) {

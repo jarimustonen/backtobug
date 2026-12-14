@@ -20,7 +20,7 @@ Free and open source under the [MIT license](LICENSE). Requires **macOS 14 or ne
 1. Download the `.dmg` from the [latest release](https://github.com/skarpovdev/backtobug/releases/latest).
 2. Open it and drag **Back to Bug** into **Applications**.
 3. Launch the app. It lives in the macOS menu bar.
-4. Click **Enable screen recording** and allow Back to Bug in **System Settings → Privacy & Security → Screen Recording** (called **Screen & System Audio Recording** on newer macOS versions). Restart the app if macOS asks.
+4. Click **Enable screen recording** and allow Back to Bug in **System Settings → Privacy & Security → Screen Recording** (called **Screen & System Audio Recording** on newer macOS versions). If macOS asks you to quit and reopen, the panel opens again after relaunch so you can check the recording state.
 
 **Releases from v0.1.2 onward are signed with Developer ID and notarized by Apple.** macOS may still ask you to confirm the first launch and grant Screen Recording permission. SHA-256 checksum files are included with each release.
 
