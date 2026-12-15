@@ -223,6 +223,9 @@ final class AppModel: ObservableObject {
     let current = settings.displayID == 0 ? mainDisplayID() : settings.displayID
     let wasCapturing = state.wantsCapture
     if id == current && wasCapturing { return }
+    // A pause (`btb pause`, the menu button) while `apply` awaits replaces `generation`; starting
+    // afterwards would undo it.
+    let launchGeneration = generation
     isSwitchingDisplay = true
     defer { isSwitchingDisplay = false }
     if id != current {
@@ -230,7 +233,7 @@ final class AppModel: ObservableObject {
       next.displayID = id
       guard await apply(next) else { return }
     }
-    if !wasCapturing && !state.wantsCapture { await start() }
+    if !wasCapturing && !state.wantsCapture && generation == launchGeneration { await start() }
   }
 
   private var isSavingOrSwitching: Bool { isSaving || isSwitchingDisplay }

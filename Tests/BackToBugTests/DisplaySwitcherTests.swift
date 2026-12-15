@@ -119,6 +119,31 @@ final class DisplaySwitcherTests: XCTestCase {
   }
 
   @MainActor
+  func testPauseDuringSwitchFromPausedDoesNotStartCapture() async {
+    var attempts = 0
+    var model: AppModel?
+    var settings = AppSettings()
+    settings.displayID = 0
+    let created = AppModel(
+      settings: settings, hasAccess: { true },
+      loadContent: {
+        attempts += 1
+        throw SCStreamError(.noCaptureSource)
+      },
+      screenChoices: { self.two }, mainDisplayID: { 1 },
+      persistSettings: { _ in
+        // Runs inside `apply`; the pause lands while it awaits the clip refresh.
+        Task { @MainActor in await model?.stop() }
+      })
+    model = created
+    created.refreshDisplays()
+    await created.selectDisplay(2)
+    XCTAssertEqual(attempts, 0)
+    XCTAssertEqual(created.state, .paused)
+    XCTAssertEqual(created.settings.displayID, 2)
+  }
+
+  @MainActor
   func testPausedActiveTargetClickStartsExplicitlyWithoutChangingSettings() async {
     var attempts = 0
     let (model, saved) = model(displays: two) { attempts += 1 }
