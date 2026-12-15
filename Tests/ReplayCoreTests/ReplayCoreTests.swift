@@ -35,6 +35,16 @@ final class ReplayCoreTests: XCTestCase {
     XCTAssertEqual(buffer.statistics.duration, 2.5, accuracy: 0.001)
   }
 
+  func testReducingSharedBudgetTrimsQuietBufferToADecodableTail() throws {
+    let buffer = ReplayBuffer(duration: 60)
+    for index in 0..<90 { buffer.append(try sample(index: index, keyframe: index % 30 == 0)) }
+    buffer.setByteLimit(45 * 16)
+    let snapshot = try buffer.snapshot()
+    XCTAssertLessThanOrEqual(buffer.statistics.bytes, 45 * 16)
+    XCTAssertEqual(snapshot.samples.first?.presentationTimeStamp.seconds, 102)
+    XCTAssertEqual(snapshot.duration, 1, accuracy: 0.001)
+  }
+
   func testMemoryPressureDropsWholeDecodableGroups() throws {
     let buffer = ReplayBuffer(duration: 60, byteLimit: 45 * 16)
     for index in 0..<120 { buffer.append(try sample(index: index, keyframe: index % 30 == 0)) }

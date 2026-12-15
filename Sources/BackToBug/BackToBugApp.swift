@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     popover.behavior = .transient
     popover.contentSize = NSSize(width: 400, height: 590)
     popover.contentViewController = NSHostingController(rootView: PanelView(model: model))
-    Publishers.CombineLatest3(model.$state, model.$settings, model.$errorMessage)
+    Publishers.CombineLatest3(model.$state, model.$settings, model.$operationError)
       .sink { [weak self] _ in DispatchQueue.main.async { self?.updateStatus() } }
       .store(in: &subscriptions)
     Publishers.CombineLatest(model.$displays, model.$settings)

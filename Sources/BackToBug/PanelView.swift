@@ -52,7 +52,13 @@ struct PanelView: View {
         .background(.primary.opacity(0.05), in: Capsule())
       }
 
-      if model.state == .permission { permissionCard } else { bufferCard }
+      if model.state == .permission {
+        permissionCard
+      } else if model.recordings.count > 1 {
+        displayBuffers
+      } else {
+        bufferCard
+      }
 
       if let message = model.errorMessage {
         HStack(alignment: .top, spacing: 8) {
@@ -71,7 +77,9 @@ struct PanelView: View {
         .padding(10).background(.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
       }
 
-      if model.showsDisplaySwitcher { displaySwitcher } else { captureCard }
+      if model.recordings.count == 1 {
+        if model.showsDisplaySwitcher { displaySwitcher } else { captureCard }
+      }
 
       VStack(alignment: .leading, spacing: 10) {
         HStack {
@@ -140,6 +148,68 @@ struct PanelView: View {
         }
       }.font(.system(size: 12)).buttonStyle(.bordered).controlSize(.regular)
     }.padding(20)
+  }
+
+  private var displayBuffers: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        sectionLabel("REPLAY BUFFERS")
+        Spacer()
+        Button(
+          model.state.wantsCapture ? "Pause & clear all" : "Resume", action: model.toggleRecording
+        )
+        .buttonStyle(.bordered)
+      }
+      ScrollView {
+        VStack(spacing: 8) {
+          ForEach(model.recordings, id: \.id) { recording in
+            HStack {
+              VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                  Text(model.displayTitle(recording.id)).lineLimit(1).fontWeight(.medium)
+                  if recording.id == model.settings.displayID && model.shortcutAvailable {
+                    Text(model.settings.shortcutLabel).font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+                Text(displayStatus(recording))
+                  .foregroundStyle(.secondary).font(.caption)
+              }
+              Spacer()
+              Button("Save") { Task { await model.saveReplays([recording]) } }
+                .disabled(model.isSaving || recording.bufferedSeconds <= 0)
+                .keyboardShortcut(
+                  recording.id == model.settings.displayID
+                    ? KeyboardShortcut("s", modifiers: .command) : nil
+                )
+                .accessibilityLabel("Save replay from \(model.displayTitle(recording.id))")
+            }
+          }
+        }
+      }.frame(height: CGFloat(min(model.recordings.count, 3)) * 42)
+      Button {
+        Task { await model.saveReplays(model.recordings.filter { $0.bufferedSeconds > 0 }) }
+      } label: {
+        Label(
+          model.isSaving ? "Saving…" : "Save all available replays",
+          systemImage: "square.and.arrow.down"
+        )
+        .frame(maxWidth: .infinity)
+      }
+      .buttonStyle(.borderedProminent)
+      .disabled(model.isSaving || !model.recordings.contains(where: { $0.bufferedSeconds > 0 }))
+      if let message = model.savedMessage {
+        Text(message).font(.caption).foregroundStyle(.secondary)
+      }
+    }.font(.system(size: 12)).padding(14).card()
+  }
+
+  private func displayStatus(_ recording: DisplayRecording) -> String {
+    guard recording.state == .recording else { return recording.state.label }
+    if let age = recording.quietSeconds {
+      return "\(clock(recording.bufferedSeconds)) · Last video \(age)s ago"
+    }
+    return
+      "\(clock(recording.bufferedSeconds)) · \(recording.bufferContainsGap ? "Gap omitted" : "Recording")"
   }
 
   private var pauseButton: some View {
@@ -352,6 +422,8 @@ private struct ReplayLabel: View {
           [
             clip.url.deletingPathExtension().lastPathComponent.contains(" edited ")
               ? "Edited copy" : nil,
+            clip.url.deletingPathExtension().lastPathComponent.components(separatedBy: " — ")
+              .dropFirst().first,
             durationLabel, fileSize,
           ].compactMap { $0 }.joined(separator: " · ")
         )
@@ -446,11 +518,58 @@ struct SettingsView: View {
                 .font(.system(size: 11)).foregroundStyle(.red)
             }
             Divider()
-            settingsRow("Display") {
-              Picker("Display", selection: $draft.displayID) {
-                Text("Main display").tag(UInt32(0))
-                ForEach(model.displays) { Text($0.name).tag($0.id) }
-              }.labelsHidden().frame(width: 190, alignment: .trailing)
+            settingsRow("Record displays") {
+              Menu {
+                Button {
+                  draft.selectDisplays([], mainID: CGMainDisplayID())
+                } label: {
+                  if draft.displayID == 0 {
+                    Label("Follow main display", systemImage: "checkmark")
+                  } else {
+                    Text("Follow main display")
+                  }
+                }
+                Divider()
+                ForEach(displayChoices, id: \.self) { id in
+                  Toggle(
+                    model.displayTitle(id),
+                    isOn: Binding(
+                      get: { draft.recordingDisplayIDs.contains(id) },
+                      set: { enabled in
+                        var selected = Set(draft.recordingDisplayIDs)
+                        if enabled { selected.insert(id) } else { selected.remove(id) }
+                        draft.selectDisplays(selected, mainID: CGMainDisplayID())
+                      })
+                  )
+                  .toggleStyle(.automatic)
+                  .disabled(draft.recordingDisplayIDs == [id])
+                }
+                if model.displays.count > 1 {
+                  Divider()
+                  Button("Select all connected displays") {
+                    draft.selectDisplays(
+                      Set(draft.recordingDisplayIDs + model.displays.map(\.id)),
+                      mainID: CGMainDisplayID())
+                  }
+                }
+              } label: {
+                Text(displaySelectionTitle)
+              }
+              .frame(width: 190)
+              .accessibilityLabel("Record displays, \(displaySelectionTitle)")
+            }
+            if draft.recordingDisplayIDs.count > 1 {
+              settingsRow("Default save display") {
+                Picker(
+                  "Default save display",
+                  selection: Binding(
+                    get: { draft.displayID }, set: { draft.selectPrimaryDisplay($0) })
+                ) {
+                  ForEach(draft.recordingDisplayIDs.sorted(), id: \.self) { id in
+                    Text(model.displayTitle(id)).tag(id)
+                  }
+                }.labelsHidden().frame(width: 190)
+              }
             }
             settingsRow("Quality") {
               Picker("Quality", selection: $draft.quality) {
@@ -473,9 +592,11 @@ struct SettingsView: View {
                 Toggle("Highlight mouse clicks", isOn: $draft.showsClicks).labelsHidden()
               }
             }
-            Text("The buffer uses up to 512 MB. High quality may hold a shorter replay.")
-              .font(.system(size: 11)).foregroundStyle(.secondary)
-              .fixedSize(horizontal: false, vertical: true)
+            Text(
+              "Replay buffers share up to 512 MiB. More displays or higher quality can shorten the available replay."
+            )
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
           }.padding(14).card()
 
           VStack(alignment: .leading, spacing: 12) {
@@ -561,6 +682,20 @@ struct SettingsView: View {
     }
     .padding(20)
     .onDisappear { stopShortcutRecording() }
+  }
+
+  private var displaySelectionTitle: String {
+    if draft.displayID == 0 { return "Follow main display" }
+    let selected = draft.recordingDisplayIDs
+    if selected.count == 1 { return model.displayTitle(draft.displayID) }
+    return Set(selected) == Set(model.displays.map(\.id))
+      ? "All \(selected.count) displays" : "\(selected.count) displays"
+  }
+
+  private var displayChoices: [UInt32] {
+    let connected = model.displays.map(\.id)
+    let missing = draft.recordingDisplayIDs.filter { $0 != 0 && !connected.contains($0) }
+    return connected + missing
   }
 
   private func settingsRow<Content: View>(_ title: String, @ViewBuilder content: () -> Content)

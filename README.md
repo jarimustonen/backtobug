@@ -51,7 +51,7 @@ Press **L** to toggle looping, **⌘Z** to undo an edit, **⌘C** to copy the pa
 
 ### Switching displays
 
-With more than one display, the panel lists them as buttons. The one marked **Recording** (a record icon, a bold name, and a state label) is the display being captured. Click another to record there immediately; no Settings or confirmation needed. Switching clears the buffer, and the panel says so beforehand. Clicking the display already being recorded does nothing. While paused, clicking a display starts recording there with a fresh buffer. Displays with the same name are numbered, and a chosen display that is disconnected is flagged until you pick another or it returns. A choice made here is saved as the Display setting; if **Main display** is selected in Settings, the panel notes that it follows the main display until you choose a specific one.
+When several displays are connected and only one is selected for recording, the panel lists the available displays as buttons. The one marked **Recording** (a record icon, a bold name, and a state label) is the display being captured. Click another to record there immediately; no Settings or confirmation needed. Switching clears the buffer, and the panel says so beforehand. Clicking the display already being recorded does nothing. While paused, clicking a display starts recording there with a fresh buffer. Displays with the same name are numbered, and a chosen display that is disconnected is flagged until you pick another or it returns. A choice made here is saved in **Settings → Record displays**. If **Follow main display** is selected, the panel notes that it follows the main display until you choose a specific one.
 
 ### Settings
 
@@ -60,7 +60,7 @@ Open **Settings** at the bottom of the panel to change:
 | Setting | Options |
 | --- | --- |
 | Replay length | 5 seconds to 10 minutes; 60 seconds by default |
-| Display | Follow the main display or record a specific monitor |
+| Record displays | Follow the main display, choose one monitor, or opt in additional displays |
 | Quality | Efficient, Balanced, or Extra sharp; up to 1920, 2560, or 3840 px on the longest side |
 | Frame rate | 15, 30, or 60 fps |
 | Pointer | Show the cursor and highlight clicks; click highlighting requires macOS 15+ |
@@ -68,22 +68,26 @@ Open **Settings** at the bottom of the panel to change:
 | Shortcut | Choose your own global save shortcut |
 | Startup | Launch at login and start recording automatically |
 
-Click **Save changes** to apply your settings. Pause recording from the panel whenever you need to; pausing clears the rolling buffer.
+In **Settings → Record displays**, choose **Follow main display**, check individual monitors, or choose **Select all connected displays**. Selecting all includes the monitors connected at that moment. The panel shows a separate buffer for each screen. Click **Save** beside the display you want, or **Save all available replays** for a separate MP4 per screen. The global shortcut and plain CLI `save` use the **Default save display**. With multiple displays selected, each recording stays on its chosen monitor if the main display changes.
+
+Click **Save changes** to apply your settings. Pause recording from the panel whenever you need to; pausing clears every selected display’s buffer.
 
 ## Control it from a script or an agent
 
-Script control is available in **v0.3.0 and later**. Open Back to Bug, turn on **Settings → Allow script control**, and click **Save changes**. Leave the app running while you use the CLI.
+Basic script control is available in **v0.3.0 and later**. Display IDs, `--display`, and `--all` require a build with multi-display recording. Open Back to Bug, turn on **Settings → Allow script control**, and click **Save changes**. Leave the app running while you use the CLI.
 
 ```sh
 BTB="/Applications/Back to Bug.app/Contents/MacOS/BackToBug"
-"$BTB" status   # for example "recording, 42 s buffered"
+"$BTB" status   # list selected displays, their IDs, states, and buffered seconds
 "$BTB" start    # start or resume recording
 # Reproduce the bug. Run save once status shows buffered video.
 "$BTB" save     # save a replay and print the path of the MP4
-"$BTB" pause    # pause recording (this clears the buffer)
+"$BTB" save --display 2  # use a display ID from status
+"$BTB" save --all --json # save separate MP4s for all selected displays
+"$BTB" pause    # pause and clear all selected displays
 ```
 
-The CLI sends each command over a Unix socket in your account’s private temporary directory. Programs running under your macOS account can send commands. Each caller gets its own reply. Use `--json` for the command, status, recorder state, buffered seconds and, on a successful save, the MP4 path and clip length. A successful `start` reports the current state, including `waitingForDisplay` or `reconnecting` while recovery is pending. Over SSH, use the same account as the running menu-bar app.
+The CLI sends each command over a Unix socket in your account’s private temporary directory. Programs running under your macOS account can send commands. Each caller gets its own reply. `status --json` includes a `displays` array. For `save --all`, each entry contains its saved path and duration or an error. If only some saves succeed, plain output lists their paths, errors go to stderr, and the command exits with code 4. Use `--json` for the command, status, recorder state, buffered seconds and, on a successful save, the MP4 path and clip length. A successful `start` reports the current state, including `waitingForDisplay` or `reconnecting` while recovery is pending. Over SSH, use the same account as the running menu-bar app.
 
 `--timeout SECONDS` sets how long the client waits (default 30, maximum 86400). A save already in progress may finish after the client exits. Exit codes are 0 for success, 2 for invalid arguments, 3 if the app is closed, 4 for a refused or failed command, and 5 if the app does not reply in time.
 
@@ -93,9 +97,9 @@ The CLI sends each command over a Unix socket in your account’s private tempor
 - **A rolling buffer in memory.** Encoded video stays in RAM until you save a replay. Older frames are discarded automatically. Saved replays remain in your chosen folder until you delete them.
 - **Screen access is broad.** The selected display can include other apps and sensitive content. Back to Bug excludes its own windows from capture.
 - **Video only.** Replays are H.264 MP4 files without microphone or system audio.
-- **A bounded buffer.** Encoded video is capped at 512 MiB. Long durations and high quality can reduce how much history fits. The panel shows the actual available duration; a new recording also needs time to fill.
+- **A bounded buffer.** The selected displays share a 512 MiB encoded-video limit equally. Long durations and high quality can reduce how much history fits. The panel shows the actual available duration; a new recording also needs time to fill.
 - **A fresh buffer after interruptions.** Sleep, screen lock, display changes, and capture-setting changes can clear or restart the buffer.
-- **Changing monitors.** When a display connects or disconnects, active capture waits for macOS to finish updating the display list. **Main display** follows the current main screen. If a specific monitor is selected, capture waits for it to return. You can choose a different display in Settings or press Pause to cancel automatic recovery.
+- **Changing monitors.** When a display connects or disconnects, active capture waits for macOS to finish updating the display list. **Follow main display** follows the current main screen. If a selected monitor disconnects, its stream waits for it to return. Other selected monitors keep their replay history. You can choose a different display in Settings or press Pause to cancel automatic recovery.
 - **Interrupted connection.** If Back to Bug loses its connection to the macOS capture service, it clears the buffer and retries after 0.5, 1, 2, 4, and 8 seconds. Press Pause to cancel. After five unsuccessful retries, recording pauses with an error. Recording for 30 seconds resets the retry limit.
 - **Quiet displays.** If macOS stops sending frames or idle updates for 3 seconds, the panel shows the age of the last video. You can still save the buffered replay. Capture continues when updates return, omitting the unobserved gap from the MP4. **Gap omitted** indicates that the buffer still includes footage from before the gap. Pause, screen lock, and changes to the captured display still clear the buffer. With script control enabled, `status --json` includes the age of buffered video (`bufferAgeSeconds`), whether the buffer spans a gap (`containsCaptureGap`), and the most recent capture event (`lastCaptureEvent`) when available. Capture diagnostics are also available in Console under subsystem `app.backtobug.mac`, category `capture`.
 
@@ -155,7 +159,7 @@ GitHub releases require the Actions secrets `APPLE_CERTIFICATE_BASE64` (a Base64
 
 ### How it works
 
-ScreenCaptureKit captures the selected display. VideoToolbox encodes frames as H.264, and a rolling buffer retains recent encoded frames. Saving takes a snapshot of that buffer and writes an MP4 through AVFoundation.
+ScreenCaptureKit captures each selected display. VideoToolbox encodes each stream as H.264, and a rolling buffer per display retains recent encoded frames. Saving takes a snapshot of each requested buffer and writes an MP4 through AVFoundation.
 
 | Location | Responsibility |
 | --- | --- |

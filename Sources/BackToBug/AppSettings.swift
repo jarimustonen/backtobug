@@ -48,6 +48,25 @@ enum CaptureQuality: String, Codable, CaseIterable, Identifiable {
 struct AppSettings: Codable, Equatable {
   var duration = 60
   var displayID: UInt32 = 0
+  var additionalDisplayIDs: Set<UInt32>?
+
+  var recordingDisplayIDs: [UInt32] {
+    [displayID] + (additionalDisplayIDs ?? []).subtracting([0, displayID]).sorted()
+  }
+
+  mutating func selectDisplays(_ ids: Set<UInt32>, mainID: UInt32) {
+    let selected = ids.subtracting([0])
+    let current = displayID == 0 ? mainID : displayID
+    displayID = selected.contains(current) ? current : (selected.sorted().first ?? 0)
+    additionalDisplayIDs = selected.count > 1 ? selected.subtracting([displayID]) : nil
+  }
+
+  mutating func selectPrimaryDisplay(_ id: UInt32) {
+    guard additionalDisplayIDs?.remove(id) != nil else { return }
+    additionalDisplayIDs?.insert(displayID)
+    displayID = id
+  }
+
   var quality: CaptureQuality = .balanced
   var fps = 30
   var showsCursor = true

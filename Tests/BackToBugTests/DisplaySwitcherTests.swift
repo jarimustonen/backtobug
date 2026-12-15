@@ -33,7 +33,7 @@ final class DisplaySwitcherTests: XCTestCase {
 
   @MainActor
   private func model(
-    displays: [DisplayChoice], selected: UInt32 = 0, attempts: @escaping () -> Void
+    displays: [DisplayChoice], selected: UInt32 = 0, attempts: @escaping () throws -> Void
   ) -> (AppModel, () -> AppSettings?) {
     var saved: AppSettings?
     var settings = AppSettings()
@@ -41,10 +41,10 @@ final class DisplaySwitcherTests: XCTestCase {
     let model = AppModel(
       settings: settings, hasAccess: { true },
       loadContent: {
-        attempts()
+        try attempts()
         throw SCStreamError(.noCaptureSource)
       },
-      screenChoices: { displays }, mainDisplayID: { 1 },
+      loadClips: { _ in [] }, screenChoices: { displays }, mainDisplayID: { 1 },
       persistSettings: { saved = $0 })
     model.refreshDisplays()
     return (model, { saved })
@@ -62,6 +62,21 @@ final class DisplaySwitcherTests: XCTestCase {
     let (model, _) = model(displays: two) {}
     XCTAssertTrue(model.showsDisplaySwitcher)
     XCTAssertGreaterThan(model.panelHeight, AppModel.basePanelHeight)
+  }
+
+  @MainActor
+  func testQuickSwitchPreservesMultiDisplaySelection() async {
+    var settings = AppSettings()
+    settings.displayID = 1
+    settings.additionalDisplayIDs = [2]
+    let model = AppModel(
+      settings: settings, hasAccess: { true }, loadContent: { throw SCStreamError(.noCaptureSource) },
+      screenChoices: { self.two }, persistSettings: { _ in XCTFail("Unexpected settings change") })
+    model.refreshDisplays()
+    XCTAssertFalse(model.showsDisplaySwitcher)
+    await model.selectDisplay(2)
+    XCTAssertEqual(model.settings.recordingDisplayIDs, [1, 2])
+    XCTAssertEqual(model.state, .paused)
   }
 
   @MainActor
@@ -100,7 +115,10 @@ final class DisplaySwitcherTests: XCTestCase {
   @MainActor
   func testClickingAnotherDisplayWhileActiveRestartsThere() async {
     var attempts = 0
-    let (model, _) = model(displays: two) { attempts += 1 }
+    let (model, _) = model(displays: two, selected: 1) {
+      attempts += 1
+      if attempts > 1 { throw SCStreamError(.userStopped) }
+    }
     await model.start()
     await model.selectDisplay(2)
     XCTAssertEqual(model.settings.displayID, 2)
@@ -121,21 +139,22 @@ final class DisplaySwitcherTests: XCTestCase {
   @MainActor
   func testPauseDuringSwitchFromPausedDoesNotStartCapture() async {
     var attempts = 0
-    var model: AppModel?
+    weak var switchingModel: AppModel?
     var settings = AppSettings()
-    settings.displayID = 0
+    settings.scriptControlEnabled = true
     let created = AppModel(
       settings: settings, hasAccess: { true },
       loadContent: {
         attempts += 1
         throw SCStreamError(.noCaptureSource)
       },
-      screenChoices: { self.two }, mainDisplayID: { 1 },
-      persistSettings: { _ in
-        // Runs inside `apply`; the pause lands while it awaits the clip refresh.
-        Task { @MainActor in await model?.stop() }
-      })
-    model = created
+      loadClips: { _ in
+        let reply = await switchingModel?.handle(.pause)
+        XCTAssertEqual(reply?.state, "paused")
+        return []
+      },
+      screenChoices: { self.two }, mainDisplayID: { 1 }, persistSettings: { _ in })
+    switchingModel = created
     created.refreshDisplays()
     await created.selectDisplay(2)
     XCTAssertEqual(attempts, 0)
