@@ -6,6 +6,46 @@ enum RemoteCommand: String, Codable {
   case save, start, pause, status
 }
 
+enum SaveTarget: Equatable {
+  case primary, all
+  case display(UInt32)
+
+  var argument: String? {
+    switch self {
+    case .primary: return nil
+    case .all: return "all"
+    case .display(let id): return String(id)
+    }
+  }
+
+  init?(argument: Substring?) {
+    guard let argument else {
+      self = .primary
+      return
+    }
+    if argument == "all" {
+      self = .all
+      return
+    }
+    guard let id = UInt32(argument), id != 0 else { return nil }
+    self = .display(id)
+  }
+}
+
+struct DisplayReport: Codable {
+  let id: UInt32
+  let name: String
+  let isDefault: Bool
+  let state: String
+  let bufferedSeconds: Double
+  var bufferAgeSeconds: Double?
+  var containsCaptureGap: Bool
+  var lastCaptureEvent: CaptureEvent?
+  var path: String?
+  var seconds: Double?
+  var error: String?
+}
+
 struct CaptureEvent: Codable {
   let reason: String
   let date: Date
@@ -33,6 +73,7 @@ struct ControlReport: Codable {
   var path: String?
   var seconds: Double?
   var error: String?
+  var displays: [DisplayReport]?
   var date = Date()
 
   static var encoder: JSONEncoder {
@@ -60,7 +101,8 @@ struct ControlSocket {
   }
 
   @MainActor
-  func makeListener(handle: @escaping @MainActor (RemoteCommand) async -> ControlReport) throws
+  func makeListener(handle: @escaping @MainActor (RemoteCommand, SaveTarget) async -> ControlReport)
+    throws
     -> NWListener
   {
     unlink(path)
@@ -76,14 +118,21 @@ struct ControlSocket {
       connection.receive(minimumIncompleteLength: 16, maximumLength: 16) {
         data, _, finished, error in
         idle.cancel()
-        guard error == nil, finished, let data,
-          let command = RemoteCommand(rawValue: String(decoding: data, as: UTF8.self))
+        guard error == nil, finished, let data else {
+          connection.cancel()
+          return
+        }
+        let parts = String(decoding: data, as: UTF8.self).split(
+          separator: " ", omittingEmptySubsequences: false)
+        guard let verb = parts.first, let command = RemoteCommand(rawValue: String(verb)),
+          parts.count == 1 || (command == .save && parts.count == 2),
+          let target = SaveTarget(argument: parts.dropFirst().first)
         else {
           connection.cancel()
           return
         }
         Task { @MainActor in
-          let report = await handle(command)
+          let report = await handle(command, target)
           let response = try? ControlReport.encoder.encode(report)
           connection.send(
             content: response, contentContext: .finalMessage, isComplete: true,
@@ -94,7 +143,9 @@ struct ControlSocket {
     return listener
   }
 
-  func request(_ command: RemoteCommand, timeout: Double) -> ControlReport? {
+  func request(_ command: RemoteCommand, target: SaveTarget = .primary, timeout: Double)
+    -> ControlReport?
+  {
     let connection = NWConnection(to: .unix(path: path), using: .tcp)
     defer { connection.cancel() }
     let finished = DispatchSemaphore(value: 0)
@@ -104,7 +155,9 @@ struct ControlSocket {
     }
     connection.start(queue: DispatchQueue(label: "BackToBug.command"))
     connection.send(
-      content: Data(command.rawValue.utf8), contentContext: .finalMessage,
+      content: Data(
+        ([command.rawValue] + [target.argument].compactMap { $0 }).joined(separator: " ").utf8),
+      contentContext: .finalMessage,
       isComplete: true,
       completion: .contentProcessed { error in
         if error != nil { connection.cancel() }
@@ -125,14 +178,15 @@ struct ControlSocket {
 
 enum CommandLineClient {
   static let usage = """
-    Usage: BackToBug save   [--json] [--timeout SECONDS]   save a replay, print the MP4 path
+    Usage: BackToBug save [--display ID | --all] [--json] [--timeout SECONDS]
            BackToBug start  [--json] [--timeout SECONDS]   start or resume recording
            BackToBug pause  [--json] [--timeout SECONDS]   pause recording (clears the buffer)
-           BackToBug status [--json] [--timeout SECONDS]   print state and buffered seconds
+           BackToBug status [--json] [--timeout SECONDS]   list recorded displays, IDs and buffered seconds
            BackToBug --help
 
     Talks to the running Back to Bug app. Without arguments the app starts normally.
-    --json prints the full report instead of one line.
+    save prints one MP4 path per saved display. Without a selector it saves the default display.
+    --json prints the full report. A partial save prints the completed paths and exits 4.
 
     Exit codes: 0 done, 2 usage, 3 app not running, 4 refused or failed, 5 timed out.
     """
@@ -149,11 +203,26 @@ enum CommandLineClient {
       return arguments.first.map { ["--help", "-h", "help"].contains($0) } == true ? 0 : 2
     }
     var json = false
+    var target = SaveTarget.primary
     var timeout = 30.0
     var rest = arguments.dropFirst()
     while let option = rest.popFirst() {
       switch option {
       case "--json": json = true
+      case "--all", "--display":
+        guard command == .save, target == .primary else {
+          fputs("Use one display selector with save.\n", stderr)
+          return 2
+        }
+        if option == "--all" {
+          target = .all
+        } else {
+          guard let value = rest.popFirst(), let id = UInt32(value), id != 0 else {
+            fputs("--display requires a numeric ID from status.\n", stderr)
+            return 2
+          }
+          target = .display(id)
+        }
       case "--timeout":
         guard let value = rest.popFirst(), let seconds = Double(value), seconds.isFinite,
           seconds > 0, seconds <= 86400
@@ -179,7 +248,7 @@ enum CommandLineClient {
       return 4
     }
     guard let socket = ControlSocket(pid: app.processIdentifier),
-      let report = socket.request(command, timeout: timeout)
+      let report = socket.request(command, target: target, timeout: timeout)
     else {
       fputs(
         "No reply from Back to Bug. Check that the running version supports script control.\n",
@@ -188,15 +257,26 @@ enum CommandLineClient {
     }
     if json, let data = try? ControlReport.encoder.encode(report) {
       print(String(decoding: data, as: UTF8.self))
-    } else if let error = report.error {
-      fputs("\(error)\n", stderr)
-    } else if let path = report.path {
-      print(path)
-    } else if let state = report.state, let buffered = report.bufferedSeconds {
-      let age = report.bufferAgeSeconds.flatMap {
-        $0 >= CaptureTimeline.quietInterval ? ", last video \(Int($0)) s ago" : nil
+    } else {
+      if target == .all {
+        for display in report.displays ?? [] { if let path = display.path { print(path) } }
+      } else if let path = report.path {
+        print(path)
+      } else if report.error == nil, let state = report.state, let buffered = report.bufferedSeconds
+      {
+        let age = report.bufferAgeSeconds.flatMap {
+          $0 >= CaptureTimeline.quietInterval ? ", last video \(Int($0)) s ago" : nil
+        }
+        print("\(state), \(Int(buffered.rounded())) s buffered\(age ?? "")")
+        if command == .status {
+          for display in report.displays ?? [] {
+            print(
+              "\(display.id)  \(display.name)\(display.isDefault ? " (default)" : ""): \(display.state), \(Int(display.bufferedSeconds.rounded())) s buffered"
+            )
+          }
+        }
       }
-      print("\(state), \(Int(buffered.rounded())) s buffered\(age ?? "")")
+      if let error = report.error { fputs("\(error)\n", stderr) }
     }
     return report.status == "ok" ? 0 : 4
   }

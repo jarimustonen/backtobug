@@ -14,6 +14,7 @@ final class ScriptControlTests: XCTestCase {
       """
     let settings = try JSONDecoder().decode(AppSettings.self, from: Data(oldSettings.utf8))
     XCTAssertEqual(settings.duration, 90)
+    XCTAssertEqual(settings.recordingDisplayIDs, [0])
     XCTAssertEqual(settings.folderPath, "/tmp/old-replays")
     let model = AppModel(
       settings: settings,
@@ -71,13 +72,31 @@ final class ScriptControlTests: XCTestCase {
   }
 
   @MainActor
-  func testStatusGetsItsOwnReplyWhileSaveIsInFlight() async throws {
+  func testScriptCanDiscoverConfiguredDisplaysButCannotSaveAnUnselectedOne() async {
+    var settings = AppSettings()
+    settings.scriptControlEnabled = true
+    settings.selectDisplays([11, 22], mainID: 22)
+    let model = AppModel(settings: settings, hasAccess: {
+      XCTFail("An unselected display must not start a save")
+      return true
+    })
+    let status = await model.handle(.status)
+    XCTAssertEqual(status.displays?.map(\.id), [22, 11])
+    XCTAssertEqual(status.displays?.filter(\.isDefault).map(\.id), [22])
+    let unknown = await model.handle(.save, target: .display(33))
+    XCTAssertEqual(unknown.status, "error")
+    XCTAssertNil(unknown.path)
+  }
+
+  @MainActor
+  func testStatusGetsItsOwnReplyWhileTargetedSaveIsInFlight() async throws {
     let socket = try XCTUnwrap(ControlSocket(pid: getpid()))
     let ready = expectation(description: "Listening")
     let saving = expectation(description: "Save received")
     var finishSave: CheckedContinuation<Void, Never>?
-    let listener = try socket.makeListener { command in
+    let listener = try socket.makeListener { command, target in
       if command == .save {
+        XCTAssertEqual(target, .display(UInt32.max))
         await withCheckedContinuation {
           finishSave = $0
           saving.fulfill()
@@ -93,7 +112,7 @@ final class ScriptControlTests: XCTestCase {
       unlink(socket.path)
     }
     await fulfillment(of: [ready], timeout: 5)
-    let save = Task.detached { socket.request(.save, timeout: 15) }
+    let save = Task.detached { socket.request(.save, target: .display(UInt32.max), timeout: 15) }
     await fulfillment(of: [saving], timeout: 5)
     let status = await Task.detached { socket.request(.status, timeout: 5) }.value
     finishSave?.resume()

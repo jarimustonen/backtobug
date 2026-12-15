@@ -31,6 +31,7 @@ extension SCFrameStatus {
 
 // Encoder state belongs to the capture queue; stream lifecycle belongs to the main actor.
 final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+  let displayID: UInt32
   let buffer: ReplayBuffer
   private let onBufferCleared: @Sendable (CaptureEvent) -> Void
   private let onFailure: @Sendable (Error) -> Void
@@ -47,10 +48,12 @@ final class CaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
   private var failed = false
 
   init(
-    duration: Int, onBufferCleared: @escaping @Sendable (CaptureEvent) -> Void,
+    displayID: UInt32, duration: Int, byteLimit: Int,
+    onBufferCleared: @escaping @Sendable (CaptureEvent) -> Void,
     onFailure: @escaping @Sendable (Error) -> Void
   ) {
-    buffer = ReplayBuffer(duration: Double(duration))
+    self.displayID = displayID
+    buffer = ReplayBuffer(duration: Double(duration), byteLimit: byteLimit)
     self.onBufferCleared = onBufferCleared
     self.onFailure = onFailure
     super.init()
