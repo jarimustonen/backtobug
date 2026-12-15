@@ -472,6 +472,7 @@ struct SettingsView: View {
                         draft.selectDisplays(selected, mainID: CGMainDisplayID())
                       })
                   )
+                  .toggleStyle(.automatic)
                   .disabled(draft.recordingDisplayIDs == [id])
                 }
                 if model.displays.count > 1 {
