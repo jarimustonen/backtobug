@@ -23,10 +23,13 @@ struct PanelView: View {
         dashboard
       }
     }
-    .frame(width: 400, height: 590)
+    .frame(width: 400, height: model.panelHeight)
     .background(.regularMaterial)
     .tint(Theme.accent)
-    .onAppear { Task { await model.refreshClips() } }
+    .onAppear {
+      model.refreshDisplays()
+      Task { await model.refreshClips() }
+    }
   }
 
   private var dashboard: some View {
@@ -68,30 +71,7 @@ struct PanelView: View {
         .padding(10).background(.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
       }
 
-      HStack(spacing: 10) {
-        Image(systemName: "display").font(.system(size: 19)).foregroundStyle(.secondary)
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 4) {
-          Text(model.displayName).font(.system(size: 12, weight: .medium)).lineLimit(1)
-            .truncationMode(.middle).help(model.displayName)
-          Text(
-            "\(model.settings.quality.maximumDimension) px · \(model.settings.fps) fps · No audio"
-          )
-          .font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-        Spacer(minLength: 4)
-        Button(action: model.toggleRecording) {
-          Text(model.state.wantsCapture ? "Pause & clear" : "Resume")
-        }
-        .buttonStyle(.bordered).controlSize(.regular)
-        .disabled(model.state == .permission)
-        .accessibilityLabel(
-          model.state.wantsCapture ? "Pause recording and clear the buffer" : "Resume recording"
-        )
-        .help(
-          model.state.wantsCapture
-            ? "Pause recording and clear the buffer" : "Resume recording with a fresh buffer")
-      }.padding(12).card()
+      if model.showsDisplaySwitcher { displaySwitcher } else { captureCard }
 
       VStack(alignment: .leading, spacing: 10) {
         HStack {
@@ -160,6 +140,95 @@ struct PanelView: View {
         }
       }.font(.system(size: 12)).buttonStyle(.bordered).controlSize(.regular)
     }.padding(20)
+  }
+
+  private var pauseButton: some View {
+    Button(action: model.toggleRecording) {
+      Text(model.state.wantsCapture ? "Pause & clear" : "Resume")
+    }
+    .buttonStyle(.bordered).controlSize(.regular)
+    .disabled(model.state == .permission)
+    .accessibilityLabel(
+      model.state.wantsCapture ? "Pause recording and clear the buffer" : "Resume recording"
+    )
+    .help(
+      model.state.wantsCapture
+        ? "Pause recording and clear the buffer" : "Resume recording with a fresh buffer")
+  }
+
+  private var captureCard: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "display").font(.system(size: 19)).foregroundStyle(.secondary)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(model.displayName).font(.system(size: 12, weight: .medium)).lineLimit(1)
+          .truncationMode(.middle).help(model.displayName)
+        Text(
+          "\(model.settings.quality.maximumDimension) px · \(model.settings.fps) fps · No audio"
+        )
+        .font(.system(size: 11)).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 4)
+      pauseButton
+    }.padding(12).card()
+  }
+
+  private var displaySwitcher: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      ScrollView {
+        VStack(spacing: 4) {
+          ForEach(model.displayRows) { row in
+            Button {
+              Task { await model.selectDisplay(row.id) }
+            } label: {
+              HStack(spacing: 8) {
+                Image(systemName: row.isTarget ? "record.circle.fill" : "circle")
+                  .foregroundStyle(row.isTarget ? Theme.accent : Color.secondary)
+                  .accessibilityHidden(true)
+                Text(row.title).font(.system(size: 12, weight: row.isTarget ? .semibold : .regular))
+                  .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                if let caption = row.caption {
+                  Text(caption).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.bordered).controlSize(.regular)
+            .overlay(
+              RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(row.isTarget ? Theme.accent : Color.clear, lineWidth: 2)
+            )
+            .disabled(model.state == .permission || model.isSaving || model.isSwitchingDisplay)
+            .help(row.title)
+            .accessibilityLabel(row.title)
+            .accessibilityValue(
+              row.isTarget ? "Recording target, \(model.state.label.lowercased())" : ""
+            )
+            .accessibilityAddTraits(row.isTarget ? .isSelected : [])
+          }
+        }.padding(2)
+      }.frame(height: AppModel.switcherRowsHeight(model.displayRows.count))
+      if model.targetUnavailable {
+        Text("Selected display unavailable. Choose another or wait for it to return.")
+          .font(.system(size: 11)).foregroundStyle(.orange)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(
+            model.state.wantsCapture
+              ? "Switching display clears the buffer." : "Choosing a display starts fresh."
+          ).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+          Text(
+            "\(model.settings.quality.maximumDimension) px · \(model.settings.fps) fps · No audio"
+          ).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 4)
+        pauseButton
+      }
+    }.padding(12).card()
   }
 
   private var bufferStatus: String {

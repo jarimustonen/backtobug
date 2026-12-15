@@ -40,6 +40,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     Publishers.CombineLatest3(model.$state, model.$settings, model.$errorMessage)
       .sink { [weak self] _ in DispatchQueue.main.async { self?.updateStatus() } }
       .store(in: &subscriptions)
+    Publishers.CombineLatest(model.$displays, model.$settings)
+      .sink { [weak self] _ in DispatchQueue.main.async { self?.resizePopover() } }
+      .store(in: &subscriptions)
     model.onSave = { [weak self] in
       guard let self else { return }
       self.saveIndicatorReset?.cancel()
@@ -133,8 +136,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
   }
 
+  private func resizePopover() {
+    let size = NSSize(width: 400, height: model.panelHeight)
+    if popover.contentSize != size { popover.contentSize = size }
+  }
+
   @objc private func showPopover() {
     guard let button = item.button else { return }
+    model.refreshDisplays()
+    resizePopover()
     NSApp.activate(ignoringOtherApps: true)
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     popover.contentViewController?.view.window?.makeKey()

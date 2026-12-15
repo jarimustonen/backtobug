@@ -68,6 +68,47 @@ struct DisplayChoice: Identifiable {
   let name: String
 }
 
+struct DisplayRow: Identifiable, Equatable {
+  let id: UInt32
+  let title: String
+  let isTarget: Bool
+  let caption: String?
+}
+
+enum DisplaySwitcher {
+  // Equal names get a stable number, ordered by display ID, so every button stays distinct.
+  static func titles(_ choices: [DisplayChoice]) -> [UInt32: String] {
+    var result: [UInt32: String] = [:]
+    for (name, group) in Dictionary(grouping: choices, by: \.name) {
+      let ordered = group.sorted { $0.id < $1.id }
+      for (index, choice) in ordered.enumerated() {
+        result[choice.id] = ordered.count > 1 ? "\(name) (\(index + 1))" : name
+      }
+    }
+    return result
+  }
+
+  static func rows(
+    displays: [DisplayChoice], selectedID: UInt32, mainID: UInt32, state: RecorderState
+  ) -> [DisplayRow] {
+    let target = selectedID == 0 ? mainID : selectedID
+    let titles = titles(displays)
+    return displays.map { choice in
+      let isTarget = choice.id == target
+      let caption: String?
+      if isTarget {
+        let base = state.label
+        caption = selectedID == 0 ? "\(base) · follows main display" : base
+      } else {
+        caption = state == .paused ? "Start recording here" : nil
+      }
+      return DisplayRow(
+        id: choice.id, title: titles[choice.id] ?? choice.name, isTarget: isTarget,
+        caption: caption)
+    }
+  }
+}
+
 struct SavedClip: Identifiable, Hashable {
   let url: URL
   let date: Date
@@ -116,25 +157,90 @@ final class AppModel: ObservableObject {
   private var observers: [NSObjectProtocol] = []
   private let hasAccess: () -> Bool
   private let loadContent: () async throws -> SCShareableContent
+  private let screenChoices: () -> [DisplayChoice]
+  private let mainDisplayID: () -> UInt32
+  private let persistSettings: (AppSettings) -> Void
+  @Published private(set) var isSwitchingDisplay = false
 
   init(
     settings: AppSettings = .load(),
     hasAccess: @escaping () -> Bool = CGPreflightScreenCaptureAccess,
     loadContent: @escaping () async throws -> SCShareableContent = {
       try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-    }
+    },
+    screenChoices: @escaping () -> [DisplayChoice] = AppModel.currentScreens,
+    mainDisplayID: @escaping () -> UInt32 = { CGMainDisplayID() },
+    persistSettings: @escaping (AppSettings) -> Void = { $0.persist() }
   ) {
     self.settings = settings
     self.hasAccess = hasAccess
     self.loadContent = loadContent
+    self.screenChoices = screenChoices
+    self.mainDisplayID = mainDisplayID
+    self.persistSettings = persistSettings
   }
+
+  nonisolated static func currentScreens() -> [DisplayChoice] {
+    NSScreen.screens.compactMap { screen in
+      guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+      else { return nil }
+      return DisplayChoice(id: id.uint32Value, name: screen.localizedName)
+    }
+  }
+
+  func refreshDisplays() { displays = screenChoices() }
+
+  var displayRows: [DisplayRow] {
+    DisplaySwitcher.rows(
+      displays: displays, selectedID: settings.displayID, mainID: mainDisplayID(), state: state)
+  }
+
+  /// An explicitly chosen display that is no longer connected.
+  var targetUnavailable: Bool {
+    settings.displayID != 0 && !displays.contains { $0.id == settings.displayID }
+  }
+
+  nonisolated static let basePanelHeight: CGFloat = 590
+  nonisolated static let maxVisibleDisplayRows = 4
+
+  nonisolated static func switcherRowsHeight(_ count: Int) -> CGFloat {
+    CGFloat(min(max(count, 1), maxVisibleDisplayRows)) * 34
+  }
+
+  /// The compact layout keeps its size; the switcher grows the panel instead of squeezing replays.
+  var panelHeight: CGFloat {
+    guard showsDisplaySwitcher else { return Self.basePanelHeight }
+    let extra = Self.switcherRowsHeight(displays.count) + 12 + (targetUnavailable ? 32 : 0)
+    return Self.basePanelHeight + extra
+  }
+
+  var showsDisplaySwitcher: Bool { displays.count > 1 || targetUnavailable }
+
+  /// One click on a display button: switch there now, or start there when paused.
+  func selectDisplay(_ id: UInt32) async {
+    guard state != .permission, !isSavingOrSwitching, displays.contains(where: { $0.id == id })
+    else { return }
+    let current = settings.displayID == 0 ? mainDisplayID() : settings.displayID
+    let wasCapturing = state.wantsCapture
+    if id == current && wasCapturing { return }
+    isSwitchingDisplay = true
+    defer { isSwitchingDisplay = false }
+    if id != current {
+      var next = settings
+      next.displayID = id
+      guard await apply(next) else { return }
+    }
+    if !wasCapturing && !state.wantsCapture { await start() }
+  }
+
+  private var isSavingOrSwitching: Bool { isSaving || isSwitchingDisplay }
 
   var isBusy: Bool { state == .starting }
   var canSave: Bool { state == .recording && bufferedSeconds > 0 && !isSaving }
   var displayName: String {
-    displays.first(where: {
-      $0.id == (settings.displayID == 0 ? CGMainDisplayID() : settings.displayID)
-    })?.name ?? (settings.displayID == 0 ? "Main display" : "Selected display unavailable")
+    let wanted = settings.displayID == 0 ? mainDisplayID() : settings.displayID
+    return DisplaySwitcher.titles(displays)[wanted]
+      ?? (settings.displayID == 0 ? "Main display" : "Selected display unavailable")
   }
 
   func prepare() {
@@ -205,15 +311,10 @@ final class AppModel: ObservableObject {
   }
 
   func displayChanged() async {
+    refreshDisplays()
     guard state.wantsCapture else { return }
     let selected = settings.displayID == 0 ? CGMainDisplayID() : settings.displayID
     if state == .recording, let capturingDisplay, capturingDisplay == CaptureDisplay(selected) {
-      displays = NSScreen.screens.compactMap { screen in
-        guard
-          let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-        else { return nil }
-        return DisplayChoice(id: id.uint32Value, name: screen.localizedName)
-      }
       captureLog.info("Screen parameters changed; selected display unchanged")
       return
     }
@@ -517,7 +618,7 @@ final class AppModel: ObservableObject {
       || settings.quality != value.quality || settings.fps != value.fps
       || settings.showsCursor != value.showsCursor || settings.showsClicks != value.showsClicks
     settings = value
-    settings.persist()
+    persistSettings(value)
     if requiresRestart && wasRecording {
       await stop(restart: true)
     }
