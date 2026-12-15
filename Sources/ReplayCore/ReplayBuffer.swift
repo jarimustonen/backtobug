@@ -36,12 +36,13 @@ public final class ReplayBuffer {
 
   private let lock = NSLock()
   private let duration: Double
-  private let byteLimit: Int
+  public static let defaultByteLimit = 512 * 1_024 * 1_024
+  private var byteLimit: Int
   private var groups: [Group] = []
   private var bytes = 0
   private var end = CMTime.zero
 
-  public init(duration: Double, byteLimit: Int = 512 * 1_024 * 1_024) {
+  public init(duration: Double, byteLimit: Int = ReplayBuffer.defaultByteLimit) {
     self.duration = max(1, duration)
     self.byteLimit = max(1, byteLimit)
   }
@@ -69,6 +70,17 @@ public final class ReplayBuffer {
       time
       + (sampleDuration.isNumeric && sampleDuration > .zero
         ? sampleDuration : CMTime(value: 1, timescale: 30))
+    trim()
+  }
+
+  public func setByteLimit(_ limit: Int) {
+    lock.lock()
+    defer { lock.unlock() }
+    byteLimit = max(1, limit)
+    trim()
+  }
+
+  private func trim() {
     let cutoff = end - CMTime(seconds: duration, preferredTimescale: 60_000)
     while groups.count > 1 && (groups[1].start <= cutoff || bytes > byteLimit) {
       bytes -= groups.removeFirst().bytes
